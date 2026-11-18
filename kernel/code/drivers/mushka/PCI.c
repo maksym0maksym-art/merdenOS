@@ -85,6 +85,10 @@ int pci_find_uhci(pci_device_t *out) {
     return pci_find_uhci_n(0, out);
 }
 
+int pci_find_hda_n(int index, pci_device_t *out)
+{
+    return pci_find_class_n(0x04, 0x03, 0x00, index, out);
+}
 
 /* Універсальний пошук PCI-пристрою за класом (використовується xHCI-драйвером). */
 int pci_find_class_n(uint8_t want_class, uint8_t want_sub, uint8_t want_pif,

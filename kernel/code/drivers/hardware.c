@@ -1,5 +1,6 @@
+//stani 2026
 #include "../../headers/hardware.h"
-#include "../../headers/framebuffer.h"   /* framebuffer_* — один спільний набір змінних, а не своя копія */
+#include "../../headers/framebuffer.h"  
 
 #include "../../../system/shell/shell.h"
 
@@ -107,7 +108,6 @@ static void detect_cpu(void)
 
         cpu_brand[48] = '\0';
 
-        // Intel часто лишає провідні пробіли у brand string — прибираємо їх
         {
             int start = 0;
 
@@ -143,9 +143,6 @@ static void detect_cpu(void)
             &edx
         );
 
-        /* EBX[23:16] — це МАКСИМУМ логічних ID в пакеті, а не реальна кількість
-           ядер (на i3 з 2C/4T тут буде 16). Реальну кількість рахуємо з ACPI MADT
-           (detect_cpu_count), а це — лише запасне значення. */
         cpu_logical_cpus = 1;
     }
 }
@@ -236,13 +233,6 @@ static void detect_ram(uint32_t address)
 }
 
 
-/* ======================
-   FrameBuffer
-=======================*/
-
-/* framebuffer_width/height/pitch/bpp беруться з framebuffer.h (ставить frambuffer.c) */
-
-
 #define MULTIBOOT2_TAG_TYPE_FRAMEBUFFER 8
 
 
@@ -282,8 +272,7 @@ static void detect_framebuffer(uint32_t address)
                 (struct multiboot_tag_framebuffer *)tag;
 
 
-            (void)fb;                   /* дані вже в frambuffer.c */
-
+            (void)fb;             
             return;
         }
 
@@ -294,20 +283,6 @@ static void detect_framebuffer(uint32_t address)
     }
 }
 
-
-/* ==========================
-   Computer name (SMBIOS)
-   ==========================
-   Реальна назва моделі заліза (те, що показує dmidecode як
-   "Product Name") лежить у таблиці SMBIOS, тип структури 1
-   (System Information). Шукаємо сигнатуру "_SM_" у діапазоні
-   0xF0000-0xFFFFF (стандартне місце для BIOS/SeaBIOS), де вона
-   завжди вирівняна на 16 байт.
-
-   Обмеження: підтримується лише SMBIOS 2.x (анкор "_SM_"),
-   не SMBIOS 3.0 ("_SM3_"). Якщо таблицю не знайдено (нема BIOS
-   SMBIOS, чисте UEFI без CSM тощо) — лишається "Unknown Computer".
-========================== */
 
 static char computer_name[64] = "Unknown Computer";
 
@@ -342,9 +317,6 @@ static const char *smbios_string(struct smbios_header *hdr, uint8_t index)
 }
 
 
-/* Реальний встановлений обсяг RAM = сума розмірів усіх планок із SMBIOS (тип 17,
-   "Memory Device"). Це те, що фізично стоїть у слотах, а не "usable" з мапи пам'яті
-   (яка не враховує діри під PCI, пам'ять під вбудоване відео тощо). */
 static uint32_t smbios_ram_mb = 0;
 
 static void ram_from_table(uint8_t *table, uint32_t table_len)
@@ -359,7 +331,7 @@ static void ram_from_table(uint8_t *table, uint32_t table_len)
         if (hdr->length < sizeof(struct smbios_header))
             break;
 
-        if (hdr->type == 17 && hdr->length >= 0x0E)   // Memory Device (одна планка)
+        if (hdr->type == 17 && hdr->length >= 0x0E)   // Memory Device 
         {
             uint16_t size = *(uint16_t *)(table + 0x0C);
             uint32_t mb = 0;
@@ -367,7 +339,7 @@ static void ram_from_table(uint8_t *table, uint32_t table_len)
             if (size == 0x7FFF && hdr->length >= 0x20)
                 mb = *(uint32_t *)(table + 0x1C) & 0x7FFFFFFF;   // розширений розмір, МБ
             else if (size == 0 || size == 0xFFFF)
-                mb = 0;                                           // слот порожній / невідомо
+                mb = 0;                                           // слот порожній /
             else if (size & 0x8000)
                 mb = (size & 0x7FFF) / 1024;                      // розмір у КБ
             else
@@ -387,7 +359,7 @@ static void ram_from_table(uint8_t *table, uint32_t table_len)
         table = strs + 2;
     }
 
-    smbios_ram_mb = total;   // присвоєння, а не +=, щоб повторний виклик не подвоював суму
+    smbios_ram_mb = total;   // присвоєння, а не +=
 }
 
 
@@ -400,11 +372,11 @@ static int name_from_table(uint8_t *table, uint32_t table_len)
         struct smbios_header *hdr = (struct smbios_header *)table;
 
         if (hdr->length < sizeof(struct smbios_header))
-            break;   // пошкоджена таблиця — краще зупинитись
+            break;   // пошкоджена таблиця 
 
-        if (hdr->type == 1 && hdr->length > 5)   // System Information
+        if (hdr->type == 1 && hdr->length > 5)   // System-інфо
         {
-            const char *name = smbios_string(hdr, table[5]);   // офсет 5 = Product Name
+            const char *name = smbios_string(hdr, table[5]);   
             int i = 0;
 
             while (name[i] && i < (int)sizeof(computer_name) - 1)
@@ -418,7 +390,7 @@ static int name_from_table(uint8_t *table, uint32_t table_len)
             return i > 0;
         }
 
-        if (hdr->type == 127)   // End-of-table
+        if (hdr->type == 127)   //кінець таблички
             break;
 
         uint8_t *strs = table + hdr->length;
@@ -437,13 +409,12 @@ static int try_smbios_anchor(uint8_t *anchor)
 {
     if (anchor[0] == '_' && anchor[1] == 'S' && anchor[2] == 'M' && anchor[3] == '3' && anchor[4] == '_')
     {
-        /* SMBIOS 3.0: максимальний розмір таблиці @0x0C, 64-бітна адреса @0x10 */
         uint32_t len = *(uint32_t *)(anchor + 0x0C);
         uint32_t lo  = *(uint32_t *)(anchor + 0x10);
         uint32_t hi  = *(uint32_t *)(anchor + 0x14);
 
         if (hi != 0 || lo == 0)
-            return 0;   // таблиця вище 4 ГБ — 32-бітне ядро її не бачить
+            return 0;   
 
         ram_from_table((uint8_t *)lo, len);
         return name_from_table((uint8_t *)lo, len);
@@ -490,10 +461,6 @@ static struct multiboot_tag *find_mb_tag(uint32_t address, uint32_t type)
     return 0;
 }
 
-
-/* На сучасних UEFI-ноутбуках (Vivobook та ін.) таблиці SMBIOS/ACPI НЕ лежать у
-   0xF0000..0xFFFFF — їх адреси є в EFI Configuration Table. GRUB передає
-   вказівник на EFI System Table тегами multiboot2 11 (32-біт) та 12 (64-біт). */
 static int detect_name_efi(uint32_t mbi)
 {
     static const uint8_t guid_smbios3[16] = { 0x44,0x15,0xfd,0xf2, 0x94,0x97, 0x2c,0x4a, 0x99,0x2e, 0xe5,0xbb,0xcf,0x20,0xe3,0x94 };
@@ -539,7 +506,7 @@ static int detect_name_efi(uint32_t mbi)
     if (!cfg || count > 256)
         return 0;
 
-    for (int pass = 0; pass < 2; pass++)   // спочатку SMBIOS 3, потім 2
+    for (int pass = 0; pass < 2; pass++)  
     {
         const uint8_t *want = pass == 0 ? guid_smbios3 : guid_smbios2;
 
@@ -567,16 +534,13 @@ static void detect_computer_name(uint32_t mbi)
     if (detect_name_efi(mbi))
         return;
 
-    /* BIOS/CSM: анкор лежить у 0xF0000..0xFFFFF, вирівняний на 16 байт */
-    for (uint8_t *p = (uint8_t *)0xF0000; p < (uint8_t *)0xFFFF0; p += 16)
+   for (uint8_t *p = (uint8_t *)0xF0000; p < (uint8_t *)0xFFFF0; p += 16)
         if (p[0] == '_' && p[1] == 'S' && p[2] == 'M' && try_smbios_anchor(p))
             return;
 }
 
 
-/* ==========================
-   Кількість логічних CPU (ACPI MADT)
-========================== */
+
 
 struct acpi_sdt { char sig[4]; uint32_t length; uint8_t rev, csum; char oem[6]; char oemt[8]; uint32_t oemrev, cid, crev; } __attribute__((packed));
 
@@ -656,9 +620,9 @@ static void detect_cpu_count(uint32_t mbi)
 }
 
 
-/*==============================
-    Init
-===============================*/
+/*==========
+    Init  |
+=========*/
 
 void hardware_init(uint32_t multiboot_info_addr)
 {
@@ -676,11 +640,6 @@ void hardware_init(uint32_t multiboot_info_addr)
 
     detect_cpu_count(multiboot_info_addr);
 }
-
-
-/*=========================
-   Гетери для інших модулів
-==========================*/
 
 const char *hardware_get_cpu_vendor(void)
 {
@@ -701,8 +660,6 @@ uint64_t hardware_get_ram_bytes(void)
 {
     return ram_available;
 }
-
-/* Встановлена RAM (сума планок із SMBIOS). Якщо SMBIOS недоступний — usable з мапи пам'яті */
 uint64_t hardware_get_ram_installed_bytes(void)
 {
     if (smbios_ram_mb > 0)
@@ -717,9 +674,9 @@ const char *hardware_get_computer_name(void)
 }
 
 
-/*=========================
-        Output
-==========================*/
+/*=============
+    Вивід
+=============*/
 
 void hardware_print_info(void)
 {

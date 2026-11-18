@@ -2,23 +2,30 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+#ifndef CP_UTF8
+#define CP_UTF8 65001
+#endif
 #endif
 
 int main(void) {
     #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
     #endif
-    const char * md_value_0 = "Maksm_y";
-    printf("Hello world, %s\n", md_value_0);
-    md_value_0 = "Piska";
-    if ((strcmp(md_value_0, "Maksm_y") == 0)) {
-        printf("%s\n", "Привіт, Макс");
+    long long md_value_0 = 3;
+    while (((md_value_0) > (0))) {
+        if (((md_value_0) == (2))) {
+            printf("%s\n", "два!");
+        }
+        else {
+            if (((md_value_0) == (1))) {
+                printf("%s\n", "один!");
+            }
+            else {
+                printf("count = %lld\n", md_value_0);
+            }
+        }
+        md_value_0 = ((md_value_0) - (1));
     }
-    else {
-        printf("%s\n", "Яке твоє ім'я?");
-    }
-    for (long long md_loop_0 = 0; md_loop_0 < (3); ++md_loop_0) {
-        printf("%s\n", "Hello");
-    }
+    printf("%lld\n", (long long)(md_value_0));
     return 0;
 }

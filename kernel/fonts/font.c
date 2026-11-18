@@ -258,3 +258,18 @@ const uint8_t font8x18[256][18] = {
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4E, 0x51, 0x51, 0x71, 0x51, 0x51, 0x4E, 0x00, 0x00, 0x00, 0x00},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3F, 0x41, 0x41, 0x3F, 0x11, 0x21, 0x41, 0x00, 0x00, 0x00, 0x00}
 };
+
+const gui_font_t gui_fonts[FONT_COUNT] = {
+    [FONT_DEFAULT] = { "default 8x18",   8, 18, 1, &font8x18[0][0] },
+    [FONT_SMALL]   = { "mono 6x12",      6, 12, 1, &font_mono_6x12[0][0] },
+    [FONT_NORMAL]  = { "mono 7x14",      7, 14, 1, &font_mono_7x14[0][0] },
+    [FONT_BOLD]    = { "bold 8x18",      8, 18, 1, &font_bold_8x18[0][0] },
+    [FONT_MEDIUM]  = { "mono 10x20",    10, 20, 2, &font_mono_10x20[0][0] },
+    [FONT_LARGE]   = { "big 12x24",     12, 24, 2, &font_big_12x24[0][0] },
+    [FONT_HUGE]    = { "huge 16x32",    16, 32, 2, &font_huge_16x32[0][0] },
+    [FONT_UI]      = { "ui 12x24 aa",   12, 24, 12, &font_ui_aa[0][0], 1 },
+};
+
+_Static_assert(sizeof(UI_FONT_DATA) ==
+                   (UI_FONT_AA ? 256 * UI_FW * UI_FH : 256 * UI_FH * ((UI_FW + 7) / 8)),
+               "UI_FW/UI_FH не збігаються з UI_FONT_DATA (див. fonts.h)");

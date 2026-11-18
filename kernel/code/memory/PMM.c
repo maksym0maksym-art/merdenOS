@@ -316,6 +316,44 @@ void *pmm_alloc_page(void)
     return NULL;
 }
 
+/* Найбільший безперервний вільний шматок (у сторінках, від 1 МіБ). Повертає початкову сторінку в *start. */
+uint32_t pmm_largest_run(uint32_t *start)
+{
+    uint32_t best = 0, best_start = 0, cur = 0, cur_start = 0;
+
+    if (!initialized)
+        return 0;
+
+    for (uint32_t page = 256u; page < PMM_MAX_PAGES; page++) {
+        if (!bit_get(used_bitmap, page)) {
+            if (cur == 0) cur_start = page;
+            cur++;
+            if (cur > best) { best = cur; best_start = cur_start; }
+        } else {
+            cur = 0;
+        }
+    }
+    if (start) *start = best_start;
+    return best;
+}
+
+/* Забрати безперервний діапазон сторінок [first, first+count). Повертає фізичну адресу або NULL. */
+void *pmm_take_run(uint32_t first, uint32_t count)
+{
+    if (!initialized || count == 0 || first < 256u || first + count > PMM_MAX_PAGES)
+        return NULL;
+
+    for (uint32_t i = 0; i < count; i++)
+        if (bit_get(used_bitmap, first + i))
+            return NULL;
+
+    for (uint32_t i = 0; i < count; i++)
+        bit_set(used_bitmap, first + i);
+    free_pages -= count;
+
+    return (void *)(uintptr_t)(first << PAGE_SHIFT);
+}
+
 void pmm_free_page(void *ptr)
 {
     if (!initialized || ptr == NULL)

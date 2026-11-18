@@ -8,13 +8,12 @@
 #include "../../shell/shell.h"
 #include "../../shell/graphic/console.h"
 
-/* Команда `gui` у шелі: стільниця зі шпалерами, панель завдань і меню «Пуск». */
-
 static void launch_terminal(void) { gui_terminal_open(); }
 static void launch_editor(void)   { gui_editor_open("untitled.txt"); }
 static void launch_calc(void)     { gui_calc_open(); }
 static void launch_paint(void)    { paint_open(); }
 static void launch_explorer(void) { gui_explorer_open(); }
+static void launch_browser(void)  { gui_browser_open("about:home"); }
 
 void cmd_gui(void) {
     static int mouse_ready = 0;
@@ -36,7 +35,8 @@ void cmd_gui(void) {
     }
 
     mouse_set_bounds((int32_t)framebuffer_width, (int32_t)framebuffer_height);
-    gui_set_wallpaper_bmp(wallpaper_data, wallpaper_size);
+    
+    gui_set_wallpaper(wallpaper_data, wallpaper_size);
     gui_set_launcher(launch_terminal);              /* Ctrl+Alt+T */
 
     gui_menu_add_ex("Terminal",    GUI_ICON_TERMINAL, launch_terminal);
@@ -44,6 +44,7 @@ void cmd_gui(void) {
     gui_menu_add_ex("Calculator",  GUI_ICON_CALC,     launch_calc);
     gui_menu_add_ex("Paint",       GUI_ICON_PAINT,    launch_paint);
     gui_menu_add_ex("Explorer",    GUI_ICON_FOLDER,   launch_explorer);
+    gui_menu_add_ex("Browser",     GUI_ICON_APP,      launch_browser);
 
     mouse_set_pos((int32_t)(framebuffer_width / 2), (int32_t)(framebuffer_height / 2));
     mouse_cursor_show();

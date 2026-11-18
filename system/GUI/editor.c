@@ -17,7 +17,7 @@
 #define C_GUT_FG   0x6B7380
 #define C_CURLINE  0x242933
 #define C_CURSOR   0xF0C674
-#define C_STATUS   0x2D6CDF
+#define C_STATUS   0x35506B   
 #define C_STATUS_T 0xFFFFFF
 #define C_MSG      0xFFE08A
 
@@ -137,7 +137,7 @@ static void cursor_pos(const editor_t *e, int *line, int *col) {
 }
 
 static int text_rows(const editor_t *e) {
-    int r = e->rows - 1;
+    int r = e->rows - 2;
     return r < 1 ? 1 : r;
 }
 
@@ -474,8 +474,8 @@ static void ed_paint(gui_window_t *w, int x, int y,
 
     editor_t *e = (editor_t *)ctx;
 
-    e->cols = cw / 8;
-    e->rows = ch / 18;
+    e->cols = cw / GUI_CHAR_W;
+    e->rows = ch / GUI_CHAR_H;
 
     int tr = text_rows(e);
     int tc = text_cols(e);
@@ -484,10 +484,10 @@ static void ed_paint(gui_window_t *w, int x, int y,
     gui_get_clip(&cx0, &cy0, &cwid, &chei);
     (void)cwid;
 
-    int text_h = tr * 18;
+    int text_h = tr * GUI_CHAR_H;
 
     gui_draw_rect(x, y, cw, ch, C_BG);
-    gui_draw_rect(x, y, GUTTER * 8 - 4, text_h, C_GUT_BG);
+    gui_draw_rect(x, y, GUTTER * GUI_CHAR_W - 4, text_h, C_GUT_BG);
 
     int curline, curcol;
     cursor_pos(e, &curline, &curcol);
@@ -529,23 +529,17 @@ static void ed_paint(gui_window_t *w, int x, int y,
     int exists = 1;
 
     for (int r = 0; r < tr; r++) {
-        int ry = y + r * 18;
+        int ry = y + r * GUI_CHAR_H;
         int lineno = e->top + r;
 
         int visible_row =
-            !(ry + 18 <= cy0 || ry >= cy0 + chei);
+            !(ry + GUI_CHAR_H <= cy0 || ry >= cy0 + chei);
 
         int start = idx;
         int end = idx;
 
         if (exists) {
             end = line_end(e, start);
-
-            /*
-             * Важливо: аналізуємо рядки послідовно,
-             * включно з рядками поза clip-областю.
-             * Так зберігається стан /* ... * / коментарів.
-             */
             if (syntax_enabled) {
                 hl_classify(
                     e->buf + start,
@@ -558,10 +552,10 @@ static void ed_paint(gui_window_t *w, int x, int y,
             if (visible_row) {
                 if (lineno == curline) {
                     gui_draw_rect(
-                        x + GUTTER * 8 - 4,
+                        x + GUTTER * GUI_CHAR_W - 4,
                         ry,
-                        cw - (GUTTER * 8 - 4),
-                        18,
+                        cw - (GUTTER * GUI_CHAR_W - 4),
+                        GUI_CHAR_H,
                         C_CURLINE
                     );
                 }
@@ -571,7 +565,7 @@ static void ed_paint(gui_window_t *w, int x, int y,
                 *p = 0;
 
                 int nlen = (int)(p - num);
-                int nx = x + (GUTTER - 1) * 8 - nlen * 8;
+                int nx = x + (GUTTER - 1) * GUI_CHAR_W - nlen * GUI_CHAR_W;
 
                 gui_draw_text(
                     nx, ry, num,
@@ -596,7 +590,7 @@ static void ed_paint(gui_window_t *w, int x, int y,
                             color = hl_color(ed_hl_classes[col]);
 
                         gui_draw_char(
-                            x + (GUTTER + c) * 8,
+                            x + (GUTTER + c) * GUI_CHAR_W,
                             ry,
                             chr,
                             color
@@ -608,8 +602,8 @@ static void ed_paint(gui_window_t *w, int x, int y,
                     int cc = curcol - e->left;
 
                     if (cc >= 0 && cc < tc) {
-                        int cxp = x + (GUTTER + cc) * 8;
-                        gui_draw_rect(cxp, ry, 2, 18, C_CURSOR);
+                        int cxp = x + (GUTTER + cc) * GUI_CHAR_W;
+                        gui_draw_rect(cxp, ry, 2, GUI_CHAR_H, C_CURSOR);
                     }
                 }
             }
@@ -620,14 +614,14 @@ static void ed_paint(gui_window_t *w, int x, int y,
                 idx = end + 1;
             }
         } else if (visible_row) {
-            gui_draw_char(x + 8, ry, '~', C_GUT_FG);
+            gui_draw_char(x + GUI_CHAR_W, ry, '~', C_GUT_FG);
         }
     }
 
-    /* Рядок стану */
-    int sy = y + ch - 18;
+        /* Рядок стану (передостанній рядок) */
+    int sy = y + tr * GUI_CHAR_H;
 
-    gui_draw_rect(x, sy, cw, 18, C_STATUS);
+    gui_draw_rect(x, sy, cw, GUI_CHAR_H, C_STATUS);
 
     char left[100], *p = left;
     *p++ = ' ';
@@ -665,29 +659,16 @@ static void ed_paint(gui_window_t *w, int x, int y,
     *p++ = ' ';
     *p = 0;
 
-    int rw = e_strlen(right) * 8;
+    int rw = e_strlen(right) * GUI_CHAR_W;
 
-    gui_draw_text(
-        x + cw - rw - 18, sy, right, C_STATUS_T
-    );
+    gui_draw_text(x + cw - rw - GUI_CHAR_W, sy, right, C_STATUS_T);
 
-    const char *mid =
-        e->msg[0] ? e->msg : "Ctrl+S save   Ctrl+Q close";
+    int my = sy + GUI_CHAR_H;
 
-    int mx = x + (e_strlen(left) + 2) * 8;
-
-    if (mx + e_strlen(mid) * 8 <
-        x + cw - rw - 18 - 8) {
-        gui_draw_text(
-            mx, sy, mid,
-            e->msg[0] ? C_MSG : 0xC8D8F8
-        );
-    }
+    if (e->msg[0])
+        gui_draw_text(x + GUI_CHAR_W, my, e->msg, C_MSG);
+    
 }
-
-/* ---------------------------------------------------------------- */
-/* Клавіатура та миша                                                */
-/* ---------------------------------------------------------------- */
 
 static void redraw(editor_t *e) {
     ensure_visible(e);
@@ -857,12 +838,12 @@ static void ed_click(gui_window_t *w, int x, int y, void *ctx) {
 
     editor_t *e = (editor_t *)ctx;
 
-    if (y < 0 || y >= text_rows(e) * 18) return;
+    if (y < 0 || y >= text_rows(e) * GUI_CHAR_H) return;
 
-    int line = e->top + y / 18;
-    int col = e->left + (x - GUTTER * 8) / 8;
+    int line = e->top + y / GUI_CHAR_H;
+    int col = e->left + (x - GUTTER * GUI_CHAR_W) / GUI_CHAR_W;
 
-    if (x < GUTTER * 8) col = e->left;
+    if (x < GUTTER * GUI_CHAR_W) col = e->left;
     if (col < 0) col = 0;
 
     int total = line_count(e);
@@ -900,8 +881,8 @@ static void ed_resize(gui_window_t *w, int cw, int ch, void *ctx) {
 
     editor_t *e = (editor_t *)ctx;
 
-    e->cols = cw / 8;
-    e->rows = ch / 18;
+    e->cols = cw / GUI_CHAR_W;
+    e->rows = ch / GUI_CHAR_H;
 
     ensure_visible(e);
 }
@@ -993,7 +974,7 @@ gui_window_t *gui_editor_open(const char *filename) {
     gui_window_t *win = gui_window_create(
         90 + opened * 30,
         60 + opened * 30,
-        640, 420,
+        60 * GUI_CHAR_W, 18 * GUI_CHAR_H + GUI_TITLE_H + 4,
         e->title
     );
 
@@ -1010,8 +991,8 @@ gui_window_t *gui_editor_open(const char *filename) {
     int cw, ch;
     gui_window_client(win, 0, 0, &cw, &ch);
 
-    e->cols = cw / 8;
-    e->rows = ch / 18;
+    e->cols = cw / GUI_CHAR_W;
+    e->rows = ch / GUI_CHAR_H;
 
     gui_window_set_resizable(win, 1);
     gui_window_set_ops(win, &ed_ops, e);

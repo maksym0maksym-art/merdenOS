@@ -1,4 +1,6 @@
 #include <stdint.h>
+#include "../../MerdenLanguage/merden.h"
+#include "../../Python/mpy.h"
 #include "../../kernel/headers/usbfs.h"
 #include "../../kernel/headers/xhci.h"
 #include "../../kernel/headers/usb_msc.h"
@@ -481,7 +483,7 @@ static void cmd_run(const char *arg)
     next_word(arg, name, sizeof name);
 
     if (!name[0]) {
-        out("usage: run <program.mexe>\n");
+        out("usage: run <program.mexe | script.mrd | script.py>\n");
         return;
     }
 
@@ -501,11 +503,20 @@ static void cmd_run(const char *arg)
         return;
     }
 
-    if (st.size < MEXE_HEADER_SIZE ||
-        st.size > sizeof mexe_image) {
+    
+        uint32_t nl = 0;
+        while (name[nl]) nl++;
+        int is_mrd = nl > 4 && name[nl-4] == '.' && name[nl-3] == 'm' &&
+                     name[nl-2] == 'r' && name[nl-1] == 'd';
+        int is_py  = nl > 3 && name[nl-3] == '.' && name[nl-2] == 'p' && name[nl-1] == 'y';
+
+    if (st.size == 0 ||
+        st.size >= sizeof mexe_image ||
+        (!is_mrd && !is_py && st.size < MEXE_HEADER_SIZE)) {
         out("run: invalid file size\n");
         return;
     }
+    
 
     vf_t file;
     rc = vf_open(s, path, 0, &file);
@@ -535,6 +546,37 @@ static void cmd_run(const char *arg)
     }
 
     vf_close(&file);
+
+        /* .mrd source file: run through the built-in Merden interpreter */
+    {
+        uint32_t nl = 0;
+        while (name[nl]) nl++;
+        if (nl > 4 && name[nl-4] == '.' && name[nl-3] == 'm' &&
+            name[nl-2] == 'r' && name[nl-1] == 'd') {
+            if (total >= sizeof mexe_image) {
+                out("run: source too large\n");
+                return;
+            }
+            mexe_image[total] = 0;
+            merden_run((const char *)mexe_image);
+            return;
+        }
+    }
+
+        /* .py source file: run through the built-in MerdenPy interpreter */
+    {
+        uint32_t nl = 0;
+        while (name[nl]) nl++;
+        if (nl > 3 && name[nl-3] == '.' && name[nl-2] == 'p' && name[nl-1] == 'y') {
+            if (total >= sizeof mexe_image) {
+                out("run: source too large\n");
+                return;
+            }
+            mexe_image[total] = 0;
+            mpy_run((const char *)mexe_image, name);
+            return;
+        }
+    }
 
     /* Header: MEXE, version, header size, payload size,
        entry offset, flags, reserved. */

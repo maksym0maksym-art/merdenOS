@@ -1,16 +1,12 @@
-remember name = "Maksm_y"
-
-say "Hello world, {name}"
-
-set name = "Piska"
-
-when name == "Maksm_y"{
-    say "Привіт, Макс"
+remember count = 3
+while count > 0 {
+    if count == 2 {
+        out.print("два!")
+    } else if count == 1 {
+        out.print("один!")
+    } else {
+        out.print("count = {count}")
+    }
+    set count = count - 1
 }
-otherwise{
-    say "Яке твоє ім'я?"
-}
-
-repeat(3){
-    say"Hello"
-}
+out.print(count)

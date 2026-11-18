@@ -5,9 +5,12 @@
 #include "../../kernel/headers/kernel-panic.h"
 #include "../../kernel/code/drivers/io.h"
 #include "shell.h"
+#include "../GUI/demo/gui_demo.h"
 #include "../../kernel/headers/acpi.h"
 #include "../../kernel/headers/bmp.h"
 #include "../../kernel/images/image.h"
+#include "../../kernel/headers/speaker_api.h"
+#include "../../kernel/code/drivers/net/net.h"
 #include "../../kernel/headers/rtc.h"
 #include "../top_panel/top_panel.h"
 #include "../../kernel/headers/ram_files.h"
@@ -16,6 +19,8 @@
 #include "../../kernel/headers/IDE_drive.h"
 #include "../../kernel/headers/mouse_cmd.h"
 #include "../../MerdenLanguage/merden.h"
+#include "../../Python/mpy.h"
+#include "../setup/merden_cfg.h"
 #include "graphic/console.h"
 #include "../GUI/gui.h"
 #include "../../kernel/headers/usbfs.h"
@@ -23,6 +28,7 @@
 #include "../../kernel/headers/schluder.h"
 #include "../../kernel/headers/png.h"
 #include "../../kernel/headers/memory.h"
+#include "../../kernel/headers/i2c_dw.h"   /* i2c_now / i2c_cycles_per_ms: час для миготіння курсора */
 
 #define CHAR_WIDTH 8
 #define CHAR_HEIGHT 18 
@@ -39,6 +45,9 @@ int shell_row = 0;
 
 static int prompt_start_col = 0;
 
+#define PROMPT_USER  g_cfg.user
+#define PROMPT_HOST  g_cfg.host
+
 /* ---- прототипи (щоб порядок визначень не мав значення) ---- */
 void shell_print(char *text);
 void shell_print_int(int num);
@@ -49,6 +58,59 @@ void shell_redraw_line(const char *buf, int length, int new_cursor_pos);
 void shell_history_add(const char *cmd);
 void show_cursor(void);
 void hide_cursor(void);
+
+/* python <file.py>  /  python  (interactive).  File may be on the RAM disk or on a USB drive. */
+static int py_has_ext(const char *s)
+{
+    int n = 0;
+    while (s[n]) n++;
+    while (n > 0 && s[n - 1] == ' ') n--;
+    return n > 3 && s[n - 3] == '.' && s[n - 2] == 'p' && s[n - 1] == 'y';
+}
+
+static void cmd_python(const char *arg)
+{
+    while (*arg == ' ') arg++;
+    if (!*arg) { mpy_repl(); return; }
+
+    char name[260];
+    int n = 0;
+    while (arg[n] && n < 255) { name[n] = arg[n]; n++; }
+    while (n > 0 && name[n - 1] == ' ') n--;
+    name[n] = 0;
+
+    char eb[300];
+    const char *path = usbfs_edit_path(name, eb, sizeof eb);
+    int has_drive = 0;
+    for (const char *p = path; *p; p++) if (*p == ':') { has_drive = 1; break; }
+
+    const char *data = 0;
+    char *heap = 0;
+    if (!has_drive) data = fs_read(path);              /* RAM disk first */
+    if (!data)
+    {
+        const uint32_t cap = 512u * 1024u;
+        heap = (char *)kmalloc(cap + 1);
+        if (!heap) { shell_print("python: not enough memory\n"); return; }
+        uint32_t len = 0;
+        int rc = usbfs_read(path, heap, cap, &len);
+        if (rc)
+        {
+            shell_print("python: cannot read '");
+            shell_print(name);
+            shell_print("': ");
+            shell_print((char *)usbfs_strerror(rc));
+            shell_print("\n");
+            kfree(heap);
+            return;
+        }
+        heap[len] = 0;
+        data = heap;
+    }
+    mpy_run(data, name);
+    if (heap) kfree(heap);
+}
+
 void shell_execute_command(char* command);
 void shell_print_f(char* text);
 void move_cursor(int x, int y);
@@ -56,8 +118,6 @@ static void prompt_dir(char *out, int n);
 void uptime_mark_boot(void);
 uint64_t hardware_get_ram_installed_bytes(void);   /* має бути і в hardware.h */
 
-#define PROMPT_USER  "rose"
-#define PROMPT_HOST  "rose"
 #define PROMPT_LINE  0x0000FF      /* лінії, дужки, ">>" — колір, яким був старий промт */
 #define PROMPT_NAME  0x0000FF      /* імена, як у Kali, того ж кольору */
 #define PROMPT_DIR   0xFFFFFF      /* директорія біла, як ~ у Kali */
@@ -77,20 +137,42 @@ void shell_prompt(){
     char dir[128];
     prompt_dir(dir, sizeof dir);
 
-    /*  ┌──{rose🌹rose}-{usb0:/}
-     *  └─>>                      */
-    shell_print_color(GUI_BOX_TL_STR GUI_BOX_H_STR GUI_BOX_H_STR "{", PROMPT_LINE);
-    shell_print_color(PROMPT_USER, PROMPT_NAME);
-    shell_print_color(GUI_ROSE_STR, PROMPT_NAME);       /* троянда має власні кольори */
-    shell_print_color(PROMPT_HOST, PROMPT_NAME);
-    shell_print_color("}-{", PROMPT_LINE);
-    shell_print_color(dir, PROMPT_DIR);
-    shell_print_color("}\n", PROMPT_LINE);
-    shell_print_color(GUI_BOX_BL_STR GUI_BOX_H_STR ">> ", PROMPT_LINE);
-
-    prompt_start_col = shell_col;                        /* 5 клітинок: └ ─ > > пробіл */
+    switch (g_cfg.prompt) {
+    default:
+    case PROMPT_KALI:
+        shell_print_color(GUI_BOX_TL_STR GUI_BOX_H_STR GUI_BOX_H_STR "{", PROMPT_LINE);
+        shell_print_color(PROMPT_USER, PROMPT_NAME);
+        shell_print_color(GUI_ROSE_STR, PROMPT_NAME);
+        shell_print_color(PROMPT_HOST, PROMPT_NAME);
+        shell_print_color("}-{", PROMPT_LINE);
+        shell_print_color(dir, PROMPT_DIR);
+        shell_print_color("}\n", PROMPT_LINE);
+        shell_print_color(GUI_BOX_BL_STR GUI_BOX_H_STR ">> ", PROMPT_LINE);
+        break;
+    case PROMPT_CLASSIC:
+        shell_print_color(PROMPT_USER, 0x55FF55);
+        shell_print_color("@", PROMPT_DIR);
+        shell_print_color(PROMPT_HOST, 0x55FF55);
+        shell_print_color(":", PROMPT_DIR);
+        shell_print_color(dir, 0x5555FF);
+        shell_print_color("$ ", PROMPT_DIR);
+        break;
+    case PROMPT_MINIMAL:
+        shell_print_color(PROMPT_USER, 0x55FF55);
+        shell_print_color(" > ", PROMPT_DIR);
+        break;
+    case PROMPT_BRACKET:
+        shell_print_color("[", PROMPT_DIR);
+        shell_print_color(PROMPT_USER, 0x55FF55);
+        shell_print_color("@", PROMPT_DIR);
+        shell_print_color(PROMPT_HOST, 0x55FF55);
+        shell_print_color(" ", PROMPT_DIR);
+        shell_print_color(dir, 0x5555FF);
+        shell_print_color("]$ ", PROMPT_DIR);
+        break;
+    }
+    prompt_start_col = shell_col;
 }
-
 #define PROMPT "liveuser@merden$ "
 #define BUFFER_SIZE 256
 
@@ -101,6 +183,10 @@ static int  history_pos   = -1;
 
 int command_index = 0;
 char command_buffer[BUFFER_SIZE];
+
+/* ---- Merden: blocking line input for in.text() / in.number() ---- */
+static int line_input_active = 0;
+static int line_input_done   = 0;
 
 void welcome_to_Merden()
 {   
@@ -246,6 +332,26 @@ static void cmd_tasks(void)
     shell_print(" of ");
     shell_print_int(MAX_TASKS);
     shell_print("\n");
+
+    /* Вікна GUI — не задачі планувальника: ними керує головний потік ядра, тож показуємо окремо */
+    gui_win_info_t wi;
+    shell_print("\nWindows (run inside kernel task): ");
+    shell_print_int(gui_window_count());
+    shell_print("\n");
+    shell_print("WID NAME            WS  STATE\n");
+    for (int slot = 0; slot < GUI_MAX_WINDOWS; slot++)
+    {
+        if (!gui_window_info(slot, &wi))
+            continue;
+
+        tasks_print_num(wi.id, 4);
+        tasks_print_str(wi.title, 16);
+        tasks_print_num(wi.ws, 4);
+        shell_print(wi.minimized ? "minimized" : (wi.focused ? "focused" : "open"));
+        if (wi.floating)
+            shell_print(" floating");
+        shell_print("\n");
+    }
 }
 
 static void demo_task_a(void)
@@ -550,8 +656,17 @@ void hide_cursor()
     cursor_visible = 0;
 }
 
+/* Раніше курсор перемикався на КОЖНІЙ ітерації головного циклу (тисячі разів на секунду): кожне
+ * перемикання — це очищення клітинки й малювання символу у відеопам'ять. Це забирало шину й процесор
+ * у всього іншого та давало мерехтіння. Тепер перемикаємо раз на ~530 мс. */
 void blink_cursor()
 {
+    static uint64_t next = 0;
+    uint64_t now = i2c_now();
+    if (now < next)
+        return;
+    next = now + 530ull * (uint64_t)i2c_cycles_per_ms();
+
     if (cursor_visible)
     {
         hide_cursor();
@@ -607,6 +722,58 @@ char* shell_trim(char* str)
     return str;
 }
 
+/* Reads one line from the keyboard using the normal shell editing (backspace,
+ * arrows, layouts). Called from a running command, so it polls the keyboard
+ * itself. Returns the length of the line. */
+int gui_terminal_read_line(char *buf, int max);   /* system/GUI/terminal.c */
+
+int merden_read_line(char *buf, int max)
+{
+    int gui_n = gui_terminal_read_line(buf, max);   /* command was started from a GUI terminal window */
+    if (gui_n >= 0)
+        return gui_n;
+
+    char saved[BUFFER_SIZE];
+    int  saved_index = command_index;
+    int  saved_cursor = shell_cursor_pos;
+    int  saved_start = prompt_start_col;
+
+    for (int i = 0; i < BUFFER_SIZE; i++)
+        saved[i] = command_buffer[i];
+
+    command_index = 0;
+    shell_cursor_pos = 0;
+    command_buffer[0] = '\0';
+    prompt_start_col = shell_col;       /* the line starts right after the prompt text */
+
+    line_input_active = 1;
+    line_input_done = 0;
+    show_cursor();
+
+    while (!line_input_done)
+    {
+        keyboard_handler();
+        blink_cursor();
+        sched_yield();          /* the GUI terminal window is redrawn by a background task */
+    }
+    line_input_active = 0;
+
+    int n = 0;
+    while (command_buffer[n] && n < max - 1)
+    {
+        buf[n] = command_buffer[n];
+        n++;
+    }
+    buf[n] = '\0';
+
+    for (int i = 0; i < BUFFER_SIZE; i++)
+        command_buffer[i] = saved[i];
+    command_index = saved_index;
+    shell_cursor_pos = saved_cursor;
+    prompt_start_col = saved_start;
+    return n;
+}
+
 void shell_enter()
 {
     hide_cursor();
@@ -628,6 +795,14 @@ void shell_enter()
         shell_print("| ");
 
         show_cursor();
+        return;
+    }
+
+    if (line_input_active)          /* Merden in.text()/in.number(): finish the line, do not execute it */
+    {
+        command_buffer[command_index] = '\0';
+        shell_print("\n");
+        line_input_done = 1;
         return;
     }
 
@@ -696,8 +871,8 @@ static void fetch_append_int(char *dst, int value)
 }
 
 /* ---------------- кольоровий fetch ---------------- */
-#define FETCH_USER      "liveuser"
-#define FETCH_HOST      "merden"
+#define FETCH_USER      PROMPT_USER
+#define FETCH_HOST      PROMPT_HOST
 #define FETCH_LABEL     0xFF3B3B   /* підписи й ім'я, як у neofetch */
 #define FETCH_WHITE     0xFFFFFF
 #define FETCH_BLOCK     "###"      /* "клітинка" палітри; якщо у шрифті є суцільний блок — підстав його */
@@ -913,11 +1088,11 @@ static void fetch_append_unit(char *dst, long n, const char *one, const char *ma
 
 static void fetch_build_uptime(void)
 {
-    long up = 0;
-    if (boot_minutes >= 0)
-        up = rtc_minutes_now() - boot_minutes;
-    if (up < 0)
-        up = 0;
+    /* shell_init() is no longer called (the GUI replaced it), so boot_minutes
+     * stayed -1 and the uptime was always 0. Use the kernel clock instead. */
+    uint32_t ms = klog_uptime_ms();
+    long up   = (long)(ms / 60000u);          /* minutes */
+    long secs = (long)((ms / 1000u) % 60u);
 
     long d = up / 1440, h = (up % 1440) / 60, m = up % 60;
     int first = 1;
@@ -925,7 +1100,8 @@ static void fetch_build_uptime(void)
     fetch_val_up[0] = '\0';
     if (d) fetch_append_unit(fetch_val_up, d, " day",  " days",  &first);
     if (h) fetch_append_unit(fetch_val_up, h, " hour", " hours", &first);
-    if (m || first) fetch_append_unit(fetch_val_up, m, " min", " mins", &first);
+    if (m) fetch_append_unit(fetch_val_up, m, " min",  " mins",  &first);
+    if (first) fetch_append_unit(fetch_val_up, secs, " sec", " secs", &first);   /* under a minute */
 }
 
 static void build_fetch_lines(void)
@@ -983,13 +1159,13 @@ static void fetch_print_info(int i)
     if (i == 0)
     {
         shell_print_color(FETCH_USER, FETCH_LABEL);
-        shell_print_color("@", FETCH_WHITE);
+        shell_print_color(GUI_ROSE_STR, FETCH_LABEL);   /* троянда, як у промті */
         shell_print_color(FETCH_HOST, FETCH_LABEL);
     }
     else if (i == 1)
     {
         char dashes[40];
-        int n = fetch_strlen(FETCH_USER) + 1 + fetch_strlen(FETCH_HOST);
+        int n = fetch_strlen(FETCH_USER) + 2 + fetch_strlen(FETCH_HOST);
         if (n > (int)sizeof dashes - 1) n = (int)sizeof dashes - 1;
         for (int k = 0; k < n; k++) dashes[k] = '-';
         dashes[n] = '\0';
@@ -1362,7 +1538,10 @@ void shell_execute_command(char* command)
         shell_print("> IDE:              -    IDE Drive info\n");
         shell_print("> mouse:            -    test USB mouse (ESC to stop)\n");
         shell_print("> IDE_debug:        -    Debug IDE device\n");
+        shell_print("> sound:            -    Start 440 mg sound\n");
+        shell_print("> sound:            -    stop 440 mg sound\n");
         shell_print("> run<filename.mrd> -    run merden-file\n");
+        shell_print("> python <file.py>   -    run a Python script (run file.py works too); no file = interactive\n");
         shell_print("> usb help          -    USB flash (FAT32/exFAT): usb0: switches drive, then ls/cat/write/rm/mkdir/mv/cp/edit\n");
     }
     else if ((strcmp(command, "clear") == 0) || (strcmp(command, "clear ") == 0))
@@ -1408,6 +1587,10 @@ void shell_execute_command(char* command)
     {
         cmd_tasktest();
     }
+    else if(net_shell_command(command))
+    {
+        return;
+    }
     else if ((strcmp(command, "mem") == 0) || (strcmp(command, "mem ") == 0))
     {
         shell_print("Memory: basic/RMM draft\n");
@@ -1432,6 +1615,11 @@ void shell_execute_command(char* command)
         shell_print_int(time.minute);
         shell_print("\n");
 
+    }
+    else if (strcmp(command, "sound stop") == 0)
+    {
+        sound_stop();
+        shell_print("Sound stopped.\n");
     }
     else if (strcmp(command, "dmesg") == 0)
     { 
@@ -1501,6 +1689,22 @@ void shell_execute_command(char* command)
             shell_print("\n");
         }
     }
+    else if (strcmp(command, "python") == 0 || strcmp(command, "py") == 0)
+    {
+        mpy_repl();
+    }
+    else if (strncmp(command, "python ", 7) == 0)
+    {
+        cmd_python(command + 7);
+    }
+    else if (strncmp(command, "py ", 3) == 0)
+    {
+        cmd_python(command + 3);
+    }
+    else if (strncmp(command, "run ", 4) == 0 && py_has_ext(command + 4))
+    {
+        cmd_python(command + 4);
+    }
     else if (strncmp(command, "run ", 4) == 0)
     {
         const char *file_name = command + 4;
@@ -1509,6 +1713,11 @@ void shell_execute_command(char* command)
             merden_run(data);
         else
             shell_print("File not found\n");
+    }
+    else if (strcmp(command, "sound") == 0)
+    {
+        shell_print("Sound playing. Type 'sound stop' to stop.\n");
+        sound_play(440);
     }
     else if (strncmp(command, "cat ", 4) == 0) 
     {

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-bmp2c.py — конвертує 24-bit BMP-файл у C-масив байтів для вбудовування
+bmp2c.py — конвертує 24-bit BMP або PNG-файл у C-масив байтів для вбудовування
 в ядро MerdenOS (за аналогією з psf2c для шрифтів).
 
 Використання:
@@ -28,8 +28,8 @@ def main():
     with open(in_path, "rb") as f:
         data = f.read()
 
-    if data[0:2] != b"BM":
-        print("Помилка: це не BMP-файл (немає сигнатури 'BM')")
+    if data[0:2] != b"BM" and data[0:4] != b"\x89PNG":
+        print("Помилка: це не BMP і не PNG (немає сигнатури 'BM' або PNG)")
         sys.exit(1)
 
     with open(out_path, "w") as f:

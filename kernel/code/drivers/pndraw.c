@@ -3,26 +3,25 @@
 #include <stddef.h>
 
 #ifdef PNG_HOST_TEST
-#include "pngdraw_host.h"                 /* заглушки framebuffer для тесту на хості */
+#include "pngdraw_host.h"             
 #else
 #include "../../headers/png.h"
 #include "../../headers/framebuffer.h"
 #endif
 
-#define DRAW_MAX_DIM  16384u              /* щоб dx * sw гарантовано влізло в 32 біти */
+#define DRAW_MAX_DIM  16384u            
 
 typedef struct {
-    uint32_t x, y;                        /* лівий верхній кут призначення */
-    uint32_t sw, sh;                      /* розмір джерела */
-    uint32_t dw, dh;                      /* розмір призначення */
-    uint32_t dy;                          /* наступний рядок призначення, який треба намалювати */
+    uint32_t x, y;                       
+    uint32_t sw, sh;                      
+    uint32_t dw, dh;                     
+    uint32_t dy;                         
 } draw_ctx_t;
 
-//*один піксель із прозорістю
 static inline uint32_t blend_ch(uint32_t s, uint32_t b, uint32_t a)
 {
     uint32_t t = s * a + b * (255u - a) + 128u;
-    return (t + (t >> 8)) >> 8;           /* точне ділення на 255 */
+    return (t + (t >> 8)) >> 8;  
 }
 
 static void plot(uint32_t px, uint32_t py, uint32_t argb)
@@ -45,7 +44,6 @@ static void plot(uint32_t px, uint32_t py, uint32_t argb)
     put_pixel(px, py, color);
 }
 
-//*колбек рядка джерела: малює всі рядки призначення, що відповідають цьому рядку
 static int draw_row(uint32_t sy, const uint32_t *row, uint32_t w, void *user)
 {
     (void)w;
@@ -54,7 +52,7 @@ static int draw_row(uint32_t sy, const uint32_t *row, uint32_t w, void *user)
     while (c->dy < c->dh && (c->dy * c->sh) / c->dh == sy) {
         uint32_t py = c->y + c->dy;
         if (py >= framebuffer_height)
-            return 1;                      /* нижче екрана — далі малювати нічого */
+            return 1;         
 
         for (uint32_t dx = 0; dx < c->dw; dx++) {
             uint32_t px = c->x + dx;
@@ -64,7 +62,7 @@ static int draw_row(uint32_t sy, const uint32_t *row, uint32_t w, void *user)
         }
         c->dy++;
     }
-    return c->dy >= c->dh;                 /* усе намальовано — решту рядків можна не розпаковувати */
+    return c->dy >= c->dh;    
 }
 
 static int draw_core(const uint8_t *data, uint32_t size, uint32_t x, uint32_t y,
@@ -79,7 +77,7 @@ static int draw_core(const uint8_t *data, uint32_t size, uint32_t x, uint32_t y,
 
     draw_ctx_t c = { x, y, inf.width, inf.height, dw, dh, 0 };
     rc = png_decode_rows(data, size, draw_row, &c);
-    if (rc == PNG_E_ABORT)                     /* ми самі зупинили: усе вже намальовано або нижче екрана */
+    if (rc == PNG_E_ABORT)                 
         rc = PNG_OK;
     return rc;
 }
@@ -111,10 +109,10 @@ int png_draw_fit(const uint8_t *data, uint32_t size, uint32_t x, uint32_t y,
 
     uint32_t dw = iw, dh = ih;
     if (iw > max_w || ih > max_h) {
-        if ((uint64_t)iw * max_h >= (uint64_t)max_w * ih) {   /* впирається в ширину */
+        if ((uint64_t)iw * max_h >= (uint64_t)max_w * ih) {   // впирається в ширину 
             dw = max_w;
             dh = (ih * max_w) / iw;
-        } else {                                              /* впирається у висоту */
+        } else {                                              // впирається у висоту 
             dh = max_h;
             dw = (iw * max_h) / ih;
         }

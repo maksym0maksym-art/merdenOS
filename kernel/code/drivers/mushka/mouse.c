@@ -14,39 +14,35 @@ static int32_t          bound_w, bound_h;
 static int              xmice;          /* USB-миші через xHCI (працюють поруч з основним backend) */
 static int              xhci_scanned;   /* xHCI скануємо один раз: скан скидає контролер і псує змонтовані флешки */
 
-/* ---------------------------------------------------------------- */
-/*  Програмний курсор                                                */
-/*  Картинка — ARGB (0xAARRGGBB, пряма прозорість), до 64x64.        */
-/*  hot x/y — точка всередині картинки, якою курсор "клікає".        */
-/* ---------------------------------------------------------------- */
 #define CUR_MAX 64
-#define DEF_W   12
+#define DEF_W   15
 #define DEF_H   19
+#define DEF_HX  1
+#define DEF_HY  1
 
-static const char *default_bmp[DEF_H] = {
-    "X           ",
-    "XX          ",
-    "X.X         ",
-    "X..X        ",
-    "X...X       ",
-    "X....X      ",
-    "X.....X     ",
-    "X......X    ",
-    "X.......X   ",
-    "X........X  ",
-    "X.........X ",
-    "X......XXXXX",
-    "X...X..X    ",
-    "X..X X..X   ",
-    "X.X  X..X   ",
-    "XX    X..X  ",
-    "X     X..X  ",
-    "       X..X ",
-    "       XXX  ",
+/* Чорна гостра стрілка без "хвостика" (у стилі Bibata Modern Sharp):
+ * чорне тіло + тонка біла обводка, краї згладжені через альфу (ARGB). */
+static const uint32_t default_px[DEF_W * DEF_H] = {
+    0xCFFFFFFF, 0xD3FFFFFF, 0x10FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF8F8F8F, 0xC3FFFFFF, 0x0CFFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFFA7A7A7, 0xABFFFFFF, 0x04FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF040404, 0xFFBBBBBB, 0x93FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF0C0C0C, 0xFFCBCBCB, 0x7CFFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF181818, 0xFFD7D7D7, 0x64FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF282828, 0xFBE7E7E7, 0x50FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF343434, 0xF3F2F2F2, 0x3CFFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF444444, 0xEBFBFBFB, 0x28FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF5C5C5C, 0xE3FFFFFF, 0x18FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF747474, 0xD7FFFFFF, 0x0CFFFFFF, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF8F8F8F, 0xC3FFFFFF, 0x08FFFFFF, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFFABABAB, 0xABFFFFFF, 0x04FFFFFF, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF080808, 0xFFD3D3D3, 0x78FFFFFF, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF1C1C1C, 0xFFB3B3B3, 0xFFBFBFBF, 0xFFD3D3D3, 0xFFDFDFDF, 0xFFEBEBEB, 0xFFFFFFFF, 0xFFFFFFFF, 0xDFFFFFFF, 0x58FFFFFF, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF303030, 0xFBE7E7E7, 0x7CFFFFFF, 0x40FFFFFF, 0x2CFFFFFF, 0x20FFFFFF, 0x14FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF000000, 0xFF4C4C4C, 0xF3F2F2F2, 0x50FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0xFF6C6C6C, 0xE7FBFBFB, 0x34FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xCFFFFFFF, 0xD3FFFFFF, 0x20FFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
 };
-
-static uint32_t default_px[DEF_W * DEF_H];
-static int      default_ready;
 
 /* поточна картинка */
 static const uint32_t *img_px;
@@ -70,22 +66,35 @@ static int in_fb(int32_t x, int32_t y) {
 }
 
 static void use_default_image(void) {
-    if (!default_ready) {
-        for (int j = 0; j < DEF_H; j++)
-            for (int i = 0; i < DEF_W; i++) {
-                char c = default_bmp[j][i];
-                default_px[j * DEF_W + i] = (c == 'X') ? 0xFF000000u : (c == '.') ? 0xFFFFFFFFu : 0x00000000u;
-            }
-        default_ready = 1;
-    }
-    img_px = default_px; img_w = DEF_W; img_h = DEF_H; img_hx = 0; img_hy = 0;
+    img_px = default_px; img_w = DEF_W; img_h = DEF_H; img_hx = DEF_HX; img_hy = DEF_HY;
+}
+
+/* Джерело "чистої сцени" (backbuffer GUI). Якщо задане — "що під курсором" беремо звідти, а не читаємо
+ * відеопам'ять: читання з VRAM (UC/WC) у десятки разів повільніше за запис і гальмувало кожен рух миші. */
+static const uint32_t *back_src;
+static int             back_stride;
+
+void mouse_cursor_set_backing(const uint32_t *src, int stride) {
+    back_src = src;
+    back_stride = stride;
 }
 
 static void cursor_restore(void) {
-    for (int j = 0; j < cur_h; j++)
-        for (int i = 0; i < cur_w; i++)
-            if (in_fb(cur_x + i, cur_y + j))
-                *fb_px(cur_x + i, cur_y + j) = cur_under[j * CUR_MAX + i];
+    int x0 = cur_x < 0 ? -cur_x : 0;
+    int y0 = cur_y < 0 ? -cur_y : 0;
+    int x1 = cur_w, y1 = cur_h;
+    if (cur_x + x1 > (int32_t)framebuffer_width)  x1 = (int)framebuffer_width  - cur_x;
+    if (cur_y + y1 > (int32_t)framebuffer_height) y1 = (int)framebuffer_height - cur_y;
+    for (int j = y0; j < y1; j++) {
+        uint32_t *d = fb_px(cur_x + x0, cur_y + j);
+        if (back_src) {
+            const uint32_t *s = back_src + (uint32_t)(cur_y + j) * (uint32_t)back_stride + (uint32_t)(cur_x + x0);
+            for (int i = x0; i < x1; i++) *d++ = *s++;
+        } else {
+            const uint32_t *s = &cur_under[j * CUR_MAX + x0];
+            for (int i = x0; i < x1; i++) *d++ = *s++;
+        }
+    }
 }
 
 static uint32_t blend(uint32_t src, uint32_t dst) {
@@ -108,8 +117,12 @@ static void cursor_save_and_draw(void) {
         for (int i = 0; i < cur_w; i++) {
             if (!in_fb(cur_x + i, cur_y + j)) continue;
             uint32_t *p = fb_px(cur_x + i, cur_y + j);
-            cur_under[j * CUR_MAX + i] = *p;
-            *p = blend(img_px[j * img_w + i], *p);
+            uint32_t under = back_src
+                ? back_src[(uint32_t)(cur_y + j) * (uint32_t)back_stride + (uint32_t)(cur_x + i)]
+                : *p;                                   /* без backbuffer доводиться читати VRAM */
+            cur_under[j * CUR_MAX + i] = under;
+            uint32_t sp = img_px[j * img_w + i];
+            *p = (sp >> 24) == 0 ? under : blend(sp, under);
         }
     }
 }
@@ -141,6 +154,22 @@ void mouse_cursor_hide(void) {
     if (!cur_visible) return;
     cursor_restore();
     cur_visible = 0;
+}
+
+/* Після того як GUI скопіював у фреймбуфер чисту сцену (без курсора), курсор треба намалювати
+ * поверх неї. "Під курсором" беремо з backbuffer (src), а не читаємо повільну відеопам'ять,
+ * і не ховаємо курсор перед копіюванням — тому він не мерехтить. */
+void mouse_cursor_redraw_from(const uint32_t *src, int src_stride) {
+    if (!cur_visible || !fb_ok()) return;
+    for (int j = 0; j < cur_h; j++) {
+        for (int i = 0; i < cur_w; i++) {
+            int32_t x = cur_x + i, y = cur_y + j;
+            if (!in_fb(x, y)) continue;
+            uint32_t under = src[(uint32_t)y * (uint32_t)src_stride + (uint32_t)x];
+            cur_under[j * CUR_MAX + i] = under;
+            *fb_px(x, y) = blend(img_px[j * img_w + i], under);
+        }
+    }
 }
 
 int mouse_cursor_visible(void) {

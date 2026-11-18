@@ -18,6 +18,10 @@ uint16_t pci_config_read16(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offs
 void     pci_config_write16(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset, uint16_t value);
 void     pci_config_write32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset, uint32_t value);
 
+int pci_find_hda_n(int index, pci_device_t *out);
+
+
+
 /* перший UHCI-контролер (залишено для сумісності) */
 int pci_find_uhci(pci_device_t *out);
 

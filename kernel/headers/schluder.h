@@ -9,7 +9,7 @@
  * Слот 0 — це «kernel»: головний потік ядра (шелл / GUI), стек якого виділив boot.asm. */
 
 #define MAX_TASKS        16        /* разом із головним потоком ядра */
-#define TASK_STACK_SIZE  8192      /* байтів на задачу (виділяється з kmalloc) */
+#define TASK_STACK_SIZE  65536     /* байтів на задачу (виділяється з kmalloc) */
 #define TASK_NAME_LEN    16
 
 typedef enum {

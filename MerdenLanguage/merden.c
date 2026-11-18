@@ -6,14 +6,16 @@
 
 
 #define MRD_MAX_TOKENS   512
-#define MRD_MAX_STR      32
+#define MRD_MAX_STR      32   /* identifier length                */
+#define MRD_MAX_TEXT     128  /* string literal / string value    */
 #define MRD_MAX_VARS     32
 #define MRD_MAX_SCOPES   8
 
 static int mrd_is_digit(char c) { return c >= '0' && c <= '9'; }
 static int mrd_is_alpha(char c)
 {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        || ((unsigned char)c >= 0x80);   /* UTF-8 letters (Cyrillic etc.) */
 }
 static int mrd_is_alnum(char c) { return mrd_is_alpha(c) || mrd_is_digit(c); }
 
@@ -40,19 +42,19 @@ static void mrd_strcpy_bounded(char *dst, const char *src, int max_len)
 typedef enum {
     TK_EOF, TK_NEWLINE, TK_IDENT, TK_NUMBER, TK_STRING,
 
-    TK_REMEMBER, TK_SET, TK_SAY, TK_WHEN, TK_OTHERWISE, TK_REPEAT, TK_IMPORT,
+    TK_REMEMBER, TK_SET, TK_OUT, TK_IN, TK_IF, TK_ELSE, TK_WHILE, TK_REPEAT, TK_IMPORT,
     TK_TRUE, TK_FALSE,
 
     TK_PLUS, TK_MINUS, TK_STAR, TK_SLASH, TK_PERCENT,
     TK_EQUAL, TK_EQEQ, TK_NEQ,
     TK_GT, TK_GE, TK_LT, TK_LE,
-    TK_LPAREN, TK_RPAREN, TK_LBRACE, TK_RBRACE
+    TK_LPAREN, TK_RPAREN, TK_LBRACE, TK_RBRACE, TK_DOT
 } MTokenKind;
 
 typedef struct {
     MTokenKind kind;
     int  number;                 /* for TK_NUMBER                    */
-    char text[MRD_MAX_STR];      /* for TK_IDENT / TK_STRING         */
+    char text[MRD_MAX_TEXT];     /* for TK_IDENT / TK_STRING         */
     int  line;
 } MToken;
 
@@ -66,7 +68,7 @@ static int    mrd_token_count = 0;
 /* ------------------------------------------------------------------ */
 
 static int  mrd_had_error = 0;
-static char mrd_error_msg[64];
+static char mrd_error_msg[128];
 static int  mrd_error_line = 0;
 
 static void mrd_error(const char *msg, int line)
@@ -103,7 +105,7 @@ static void mrd_push_token(MTokenKind kind, int number, const char *text, int li
     t->number = number;
     t->line = line;
     if (text)
-        mrd_strcpy_bounded(t->text, text, MRD_MAX_STR);
+        mrd_strcpy_bounded(t->text, text, MRD_MAX_TEXT);
     else
         t->text[0] = '\0';
 }
@@ -112,9 +114,13 @@ static MTokenKind mrd_keyword_kind(const char *word)
 {
     if (mrd_streq(word, "remember"))  return TK_REMEMBER;
     if (mrd_streq(word, "set"))       return TK_SET;
-    if (mrd_streq(word, "say"))       return TK_SAY;
-    if (mrd_streq(word, "when"))      return TK_WHEN;
-    if (mrd_streq(word, "otherwise")) return TK_OTHERWISE;
+    if (mrd_streq(word, "out"))       return TK_OUT;
+    if (mrd_streq(word, "in"))        return TK_IN;
+    if (mrd_streq(word, "if"))        return TK_IF;
+    if (mrd_streq(word, "else"))      return TK_ELSE;
+    if (mrd_streq(word, "while"))     return TK_WHILE;
+    if (mrd_streq(word, "when"))      return TK_IF;     /* old synonym of 'if'   */
+    if (mrd_streq(word, "otherwise")) return TK_ELSE;   /* old synonym of 'else' */
     if (mrd_streq(word, "repeat"))    return TK_REPEAT;
     if (mrd_streq(word, "import"))    return TK_IMPORT;
     if (mrd_streq(word, "true"))      return TK_TRUE;
@@ -157,7 +163,7 @@ static void mrd_tokenize(const char *src)
         if (c == '"')
         {
             int start_line = line;
-            char buf[MRD_MAX_STR];
+            char buf[MRD_MAX_TEXT];
             int len = 0;
             i++; /* opening quote */
 
@@ -191,7 +197,7 @@ static void mrd_tokenize(const char *src)
                     }
                 }
 
-                if (len < MRD_MAX_STR - 1)
+                if (len < MRD_MAX_TEXT - 1)
                     buf[len++] = ch;
                 i++;
             }
@@ -248,6 +254,7 @@ static void mrd_tokenize(const char *src)
             case ')': mrd_push_token(TK_RPAREN, 0, 0, line); i++; continue;
             case '{': mrd_push_token(TK_LBRACE, 0, 0, line); i++; continue;
             case '}': mrd_push_token(TK_RBRACE, 0, 0, line); i++; continue;
+            case '.': mrd_push_token(TK_DOT, 0, 0, line); i++; continue;
             case '=':
                 if (src[i + 1] == '=') { mrd_push_token(TK_EQEQ, 0, 0, line); i += 2; }
                 else                   { mrd_push_token(TK_EQUAL, 0, 0, line); i += 1; }
@@ -283,7 +290,7 @@ typedef enum { MVAL_NUMBER, MVAL_STRING, MVAL_BOOL } MValueType;
 typedef struct {
     MValueType type;
     int  number;              /* NUMBER / BOOL (0 or 1)              */
-    char text[MRD_MAX_STR];   /* STRING                              */
+    char text[MRD_MAX_TEXT];  /* STRING                              */
 } MValue;
 
 typedef struct {
@@ -415,8 +422,43 @@ static MValue mrd_string(const char *s)
     MValue v;
     v.type = MVAL_STRING;
     v.number = 0;
-    mrd_strcpy_bounded(v.text, s, MRD_MAX_STR);
+    mrd_strcpy_bounded(v.text, s, MRD_MAX_TEXT);
     return v;
+}
+
+/* in.number() / in.text(): the OS provides merden_read_line() (blocking line
+ * input). It is declared weak, so the language still links without it —
+ * then input fails at run time with a clear error. Returns length, -1 on EOF. */
+extern int merden_read_line(char *buf, int max) __attribute__((weak));
+
+static MValue mrd_read_input(int is_number, const char *prompt, int line)
+{
+    char buf[MRD_MAX_TEXT];
+
+    if (!merden_read_line)
+    {
+        mrd_error("Input (in.number / in.text) is not available in this build", line);
+        return mrd_number(0);
+    }
+
+    for (;;)
+    {
+        if (prompt)
+            shell_print((char *)prompt);
+        if (merden_read_line(buf, MRD_MAX_TEXT) < 0)
+            return is_number ? mrd_number(0) : mrd_string("");
+        if (!is_number)
+            return mrd_string(buf);
+
+        int i = 0, neg = 0, digits = 0, value = 0;
+        while (buf[i] == ' ' || buf[i] == '\t') i++;
+        if (buf[i] == '-') { neg = 1; i++; } else if (buf[i] == '+') i++;
+        while (mrd_is_digit(buf[i])) { value = value * 10 + (buf[i] - '0'); digits++; i++; }
+        while (buf[i] == ' ' || buf[i] == '\t') i++;
+        if (digits > 0 && buf[i] == '\0')
+            return mrd_number(neg ? -value : value);
+        shell_print("Not a whole number, try again.\n");
+    }
 }
 
 /* -------------------------- expressions --------------------------- */
@@ -448,6 +490,40 @@ static MValue mrd_primary(void)
         return v->value;
     }
 
+    if (mrd_match(TK_IN))
+    {
+        int line = mrd_previous()->line;
+        mrd_consume(TK_DOT, "Expected '.' after 'in'");
+        MToken *method = mrd_consume(TK_IDENT, "Expected 'number' or 'text' after 'in.'");
+        if (mrd_had_error) return mrd_number(0);
+        int is_number = mrd_streq(method->text, "number");
+        if (!is_number && !mrd_streq(method->text, "text"))
+        {
+            mrd_error("Unknown method, expected 'in.number' or 'in.text'", method->line);
+            return mrd_number(0);
+        }
+        mrd_consume(TK_LPAREN, "Expected '(' after 'in.number' / 'in.text'");
+        if (mrd_had_error) return mrd_number(0);
+
+        char prompt[MRD_MAX_TEXT];
+        int has_prompt = 0;
+        if (!mrd_check(TK_RPAREN))
+        {
+            MValue p = mrd_expression();
+            if (mrd_had_error) return mrd_number(0);
+            if (p.type != MVAL_STRING)
+            {
+                mrd_error("The prompt of in.number() / in.text() must be a string", line);
+                return mrd_number(0);
+            }
+            mrd_strcpy_bounded(prompt, p.text, MRD_MAX_TEXT);
+            has_prompt = 1;
+        }
+        mrd_consume(TK_RPAREN, "Expected ')' after in.number( / in.text(");
+        if (mrd_had_error) return mrd_number(0);
+        return mrd_read_input(is_number, has_prompt ? prompt : 0, line);
+    }
+
     if (mrd_match(TK_LPAREN))
     {
         MValue v = mrd_expression();
@@ -455,7 +531,7 @@ static MValue mrd_primary(void)
         return v;
     }
 
-    mrd_error("Expected a number, string, variable or '('", mrd_peek()->line);
+    mrd_error("Expected a number, string, variable, in.number(), in.text() or '('", mrd_peek()->line);
     return mrd_number(0);
 }
 
@@ -669,6 +745,63 @@ static void mrd_exec_block(void)
     mrd_consume(TK_RBRACE, "Code block is not closed with '}'");
 }
 
+/* Skips an "if <cond> {...} [else if ...] [else {...}]" chain whose 'if'
+ * token has already been consumed (used after a branch was executed). */
+static void mrd_skip_if_chain(void)
+{
+    while (!mrd_check(TK_LBRACE) && !mrd_check(TK_EOF))
+        mrd_advance();
+    mrd_skip_block();
+    if (mrd_had_error) return;
+
+    int checkpoint = mrd_pos;
+    mrd_skip_newlines();
+    if (mrd_match(TK_ELSE))
+    {
+        if (mrd_match(TK_IF)) mrd_skip_if_chain();
+        else                  mrd_skip_block();
+    }
+    else
+    {
+        mrd_pos = checkpoint;
+    }
+}
+
+/* "if" was consumed: <cond> {then} [else if ... | else {...}] */
+static void mrd_if_statement(void)
+{
+    int line = mrd_previous()->line;
+    MValue cond = mrd_expression();
+    if (mrd_had_error) return;
+    if (cond.type != MVAL_BOOL && cond.type != MVAL_NUMBER)
+    {
+        mrd_error("The 'if' condition must be boolean or numeric", line);
+        return;
+    }
+    int truthy = cond.number != 0;
+
+    if (truthy) mrd_exec_block(); else mrd_skip_block();
+    if (mrd_had_error) return;
+
+    int checkpoint = mrd_pos;
+    mrd_skip_newlines();
+    if (mrd_match(TK_ELSE))
+    {
+        if (mrd_match(TK_IF))
+        {
+            if (truthy) mrd_skip_if_chain(); else mrd_if_statement();
+        }
+        else
+        {
+            if (truthy) mrd_skip_block(); else mrd_exec_block();
+        }
+    }
+    else
+    {
+        mrd_pos = checkpoint;   /* no else: the newlines end the statement */
+    }
+}
+
 static void mrd_statement(void)
 {
     if (mrd_had_error) return;
@@ -727,16 +860,27 @@ static void mrd_statement(void)
         return;
     }
 
-    if (mrd_match(TK_SAY))
+    if (mrd_match(TK_OUT))
     {
         int line = mrd_previous()->line;
+        mrd_consume(TK_DOT, "Expected '.' after 'out'");
+        MToken *method = mrd_consume(TK_IDENT, "Expected 'print' after 'out.'");
+        if (mrd_had_error) return;
+        if (!mrd_streq(method->text, "print"))
+        {
+            mrd_error("Unknown method, expected 'out.print'", method->line);
+            return;
+        }
+        mrd_consume(TK_LPAREN, "Expected '(' after 'out.print'");
+        if (mrd_had_error) return;
 
-        /* String literal with possible {var} interpolation gets special
-         * handling; anything else is evaluated and printed as-is. */
-        if (mrd_check(TK_STRING))
+        /* A lone string literal may contain {variable} interpolations. */
+        if (mrd_check(TK_STRING) && mrd_tokens[mrd_pos + 1].kind == TK_RPAREN)
         {
             MToken *tok = mrd_advance();
             mrd_say_string(tok->text, line);
+            if (mrd_had_error) return;
+            mrd_consume(TK_RPAREN, "Expected ')' after the value");
             if (mrd_had_error) return;
             shell_print("\n");
             return;
@@ -744,40 +888,42 @@ static void mrd_statement(void)
 
         MValue value = mrd_expression();
         if (mrd_had_error) return;
+        mrd_consume(TK_RPAREN, "Expected ')' after the value");
+        if (mrd_had_error) return;
         mrd_print_value(value);
         shell_print("\n");
         return;
     }
 
-    if (mrd_match(TK_WHEN))
+    if (mrd_match(TK_IF))
+    {
+        mrd_if_statement();
+        return;
+    }
+
+    if (mrd_match(TK_WHILE))
     {
         int line = mrd_previous()->line;
-        MValue cond = mrd_expression();
-        if (mrd_had_error) return;
-        if (cond.type != MVAL_BOOL && cond.type != MVAL_NUMBER)
-        {
-            mrd_error("The 'when' condition must be boolean or numeric", line);
-            return;
-        }
-        int truthy = cond.number != 0;
+        int cond_start = mrd_pos;
 
-        int then_start = mrd_pos;
-        if (truthy) mrd_exec_block(); else mrd_skip_block();
-        if (mrd_had_error) return;
-
-        int checkpoint = mrd_pos;
-        mrd_skip_newlines();
-
-        if (mrd_match(TK_OTHERWISE))
+        for (;;)
         {
-            if (truthy) mrd_skip_block(); else mrd_exec_block();
+            mrd_pos = cond_start;
+            MValue cond = mrd_expression();
+            if (mrd_had_error) return;
+            if (cond.type != MVAL_BOOL && cond.type != MVAL_NUMBER)
+            {
+                mrd_error("The 'while' condition must be boolean or numeric", line);
+                return;
+            }
+            if (!cond.number)
+            {
+                mrd_skip_block();
+                return;
+            }
+            mrd_exec_block();
+            if (mrd_had_error) return;
         }
-        else
-        {
-            mrd_pos = checkpoint; /* no otherwise: newlines belong to statement end */
-        }
-        (void)then_start;
-        return;
     }
 
     if (mrd_match(TK_REPEAT))
@@ -808,7 +954,7 @@ static void mrd_statement(void)
         return;
     }
 
-    mrd_error("Expected a remember, set, say, when, or repeat command", mrd_peek()->line);
+    mrd_error("Expected a remember, set, out.print, if, while, repeat or import command", mrd_peek()->line);
 }
 int merden_run(const char *source)
 {

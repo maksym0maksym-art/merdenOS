@@ -105,8 +105,16 @@ static void view_redraw(void)
     }
 }
 
-/* ---------- швидка прокрутка екрана (пікселі) ---------- */
+/* ---------- швидка прокрутка екрана ---------- */
 
+/* Пікселі НЕ читаємо з відеопам'яті (читання з VRAM у десятки разів повільніше за запис — саме воно
+ * давало лаги при кожному новому рядку). Натомість клітинки, що змінились, перемальовуємо з буфера. */
+static inline void px_copy(uint32_t *d, const uint32_t *s, uint32_t n)
+{
+    __asm__ volatile ("cld; rep movsl" : "+D"(d), "+S"(s), "+c"(n) :: "memory");
+}
+
+/* Старий спосіб (з читанням VRAM) лишається лише для "чужого" екрана, де у фреймбуфері може бути не текст. */
 static void scroll_pixels(void)
 {
     uint32_t *fb     = (uint32_t *)(uintptr_t)framebuffer_addr;
@@ -115,20 +123,33 @@ static void scroll_pixels(void)
     uint32_t  last   = SCREEN_ROW * CHAR_HEIGHT;    // кінець текстової області
 
     for (uint32_t y = first; y < last - CHAR_HEIGHT; y++)
-    {
-        uint32_t *dst = fb + y * stride;
-        uint32_t *src = fb + (y + CHAR_HEIGHT) * stride;
-
-        for (uint32_t x = 0; x < framebuffer_width; x++)
-            dst[x] = src[x];
-    }
+        px_copy(fb + y * stride, fb + (y + CHAR_HEIGHT) * stride, framebuffer_width);
 
     for (uint32_t y = last - CHAR_HEIGHT; y < last; y++)
     {
         uint32_t *row = fb + y * stride;
-
         for (uint32_t x = 0; x < framebuffer_width; x++)
             row[x] = 0x000000;
+    }
+}
+
+/* Після live_top++ екранний рядок r показує те, що раніше було в рядку r+1. Малюємо лише клітинки, що
+ * відрізняються від того, що вже на екрані в рядку r (до прокрутки там був абсолютний рядок live_top-1+r). */
+static void scroll_cells_live(void)
+{
+    for (int r = 0; r < VIEW_ROWS; r++)
+    {
+        const uint32_t *nw  = line_ptr(live_top + r);
+        const uint32_t *old = line_ptr(live_top - 1 + r);
+        uint32_t        y   = (TOP_ROWS + r) * CHAR_HEIGHT;
+
+        for (int c = 0; c < SCREEN_COLS; c++)
+        {
+            uint32_t cell = nw[c];
+            if (cell == old[c])
+                continue;
+            color_draw_char_bg(CELL_CH(cell), c * CHAR_WIDTH, y, CELL_COLOR(cell), 0x000000);
+        }
     }
 }
 
@@ -157,7 +178,7 @@ void scrol_screen(void)
     for (int c = 0; c < SCREEN_COLS; c++)
         fresh[c] = BLANK_CELL;
 
-    scroll_pixels();
+    scroll_cells_live();
 }
 
 /* ---------- гортання історії шела ---------- */

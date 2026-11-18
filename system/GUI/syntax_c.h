@@ -3,22 +3,6 @@
 
 #include <stdint.h>
 
-/* Підсвітка синтаксису C для редактора.
- *
- * Підсвічувач працює по рядках і тримає між ними один біт стану (чи ми всередині
- * блокового коментаря slash-star ... star-slash), тому рядки треба обробляти по порядку.
- *
- * Мінімальне підключення в paint редактора:
- *
- *     hl_state_t st; hl_init(&st);
- *     for (int i = 0; i < nlines; i++) {
- *         if (i < first_visible)  hl_scan(line[i], len[i], &st);                 // лише оновити стан
- *         else if (i < last_vis)  hl_draw_line(x, y + (i - first_visible) * 18,
- *                                              line[i], len[i], &st);            // намалювати кольорами
- *     }
- *
- * Для файлів не-C просто малюйте як раніше: hl_is_c_file(filename) каже, чи вмикати підсвітку.
- */
 
 typedef struct { int in_comment; } hl_state_t;
 
@@ -50,5 +34,7 @@ int      hl_draw_line(int x, int y, const char *s, int len, hl_state_t *st);
 
 /* 1, якщо ім'я файлу закінчується на .c .h .cc .cpp .hpp */
 int      hl_is_c_file(const char *name);
+
+int hl_is_mrd_file(const char *name);
 
 #endif /* SYNTAX_C_H */

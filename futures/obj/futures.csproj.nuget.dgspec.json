@@ -1,26 +1,25 @@
 {
   "format": 1,
   "restore": {
-    "/home/maksm_y/Документи/проекти/MerdenOS/futures/futures.csproj": {}
+    "E:\\MerdenOS\\futures\\futures.csproj": {}
   },
   "projects": {
-    "/home/maksm_y/Документи/проекти/MerdenOS/futures/futures.csproj": {
+    "E:\\MerdenOS\\futures\\futures.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "/home/maksm_y/Документи/проекти/MerdenOS/futures/futures.csproj",
+        "projectUniqueName": "E:\\MerdenOS\\futures\\futures.csproj",
         "projectName": "futures",
-        "projectPath": "/home/maksm_y/Документи/проекти/MerdenOS/futures/futures.csproj",
-        "packagesPath": "/home/maksm_y/.nuget/packages/",
-        "outputPath": "/home/maksm_y/Документи/проекти/MerdenOS/futures/obj/",
+        "projectPath": "E:\\MerdenOS\\futures\\futures.csproj",
+        "packagesPath": "C:\\Users\\stani\\.nuget\\packages\\",
+        "outputPath": "E:\\MerdenOS\\futures\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "/home/maksm_y/.nuget/NuGet/NuGet.Config"
+          "C:\\Users\\stani\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net9.0"
         ],
         "sources": {
-          "/usr/lib64/dotnet/library-packs": {},
           "https://api.nuget.org/v3/index.json": {}
         },
         "frameworks": {
@@ -39,7 +38,7 @@
           "auditLevel": "low",
           "auditMode": "direct"
         },
-        "SdkAnalysisLevel": "9.0.100"
+        "SdkAnalysisLevel": "10.0.200"
       },
       "frameworks": {
         "net9.0": {
@@ -69,12 +68,30 @@
           ],
           "assetTargetFallback": true,
           "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.AspNetCore.App.Ref",
+              "version": "[9.0.15, 9.0.15]"
+            },
+            {
+              "name": "Microsoft.NETCore.App.Host.win-x64",
+              "version": "[9.0.15, 9.0.15]"
+            },
+            {
+              "name": "Microsoft.NETCore.App.Ref",
+              "version": "[9.0.15, 9.0.15]"
+            },
+            {
+              "name": "Microsoft.WindowsDesktop.App.Ref",
+              "version": "[9.0.15, 9.0.15]"
+            }
+          ],
           "frameworkReferences": {
             "Microsoft.NETCore.App": {
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "/usr/lib64/dotnet/sdk/9.0.118/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.203/PortableRuntimeIdentifierGraph.json"
         }
       }
     }

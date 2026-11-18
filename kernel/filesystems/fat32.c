@@ -32,6 +32,7 @@ static void now_dt(uint16_t *d, uint16_t *t) {
     *d = (uint16_t)(((2026 - 1980) << 9) | (1 << 5) | 1);
     *t = 0;
 }
+
 const char *fat_strerror(int e) {
     switch (e) {
     case FAT_OK:           return "ok";
@@ -1674,7 +1675,7 @@ int fat_mount(fat_vol_t *v, blockdev_t *bd, int part_index, fat_part_info_t *inf
             uint8_t type = e[4];
             uint32_t start = le32(e + 8), size = le32(e + 12);
             if (type == 0xEE) { gpt = 1; continue; }
-            if ((type == 0x0B || type == 0x0C || type == 0x1B || type == 0x1C) && start && size && nc < MAX_CAND) {
+            if ((type == 0x0B || type == 0x0C || type == 0x1B || type == 0x1C || type == 0xEF) && start && size && nc < MAX_CAND) {   /* 0xEF — ESP, її створює інсталятор для HDD */
                 cand[nc].lba = start; cand[nc].sectors = size; cand[nc].scheme = 1; nc++;
             }
         }

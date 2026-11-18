@@ -53,6 +53,10 @@ void mouse_cursor_hide(void);
 int  mouse_cursor_visible(void);
 /* Куди зараз намальовано курсор. 0 — він прихований. Потрібно GUI, щоб не ховати його даремно. */
 int  mouse_cursor_bounds(int *x, int *y, int *w, int *h);
+/* Перемалювати курсор поверх щойно скопійованої в фреймбуфер сцени; src — backbuffer (ARGB/XRGB, stride у пікселях). */
+void mouse_cursor_redraw_from(const uint32_t *src, int src_stride);
+/* Задати backbuffer, з якого брати "чисту сцену" під курсором (NULL — читати відеопам'ять). */
+void mouse_cursor_set_backing(const uint32_t *src, int stride);
 
 /* --- PS/2 (внутрішнє, але keyboard.c викликає ps2_mouse_feed) --- */
 int  ps2_mouse_init(void);

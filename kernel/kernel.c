@@ -1,12 +1,14 @@
 #include "headers/GDT.h"
 #include "headers/vga.h"
 #include "../standarts_lib/stdio.h"
+#include "code/drivers/net/net.h"
 #include "../system/shell/shell.h"
 #include "headers/keyboard.h"
 #include "headers/system.h"
 #include "headers/framebuffer.h"
 #include "headers/IDE_drive.h"
 #include <stdint.h>
+#include "../system/setup/merden_cfg.h"
 #include "boot/deb_p.h"
 #include "headers/klog.h"
 #include "headers/i2c_dw.h"
@@ -19,6 +21,10 @@
 #include "headers/pmm.h"
 #include "headers/memory.h"
 #include "headers/schluder.h"
+#include "../system/GUI/demo/gui_demo.h"
+#include "../system/setup/setup.h"
+#include "headers/bootmod.h"
+
 
 int blink_counter = 0;
 extern int shell_row, shell_col;
@@ -45,6 +51,8 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr)
         }
     }
 
+    bootmod_init(mbi_addr);        /* модулі GRUB (kernel.bin для інсталятора) */
+    cfg_from_cmdline();            /* імʼя/промт встановленої системи з рядка GRUB */
     kheap_init();
     scheduler_init();              /* слот 0 = цей потік; інші задачі — через add_tasks() */
 
@@ -76,6 +84,8 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr)
 
     boot_hold_ms(1200);            /* дати встигнути прочитати журнал; усе це є в `dmesg` */
     klog_screen(0);
+    net_init(); 
+    merden_setup();                /* екран MerdenOS Setup: Try (Live) / встановлення; Esc — пропустити */
     cmd_gui();
 
     static unsigned char drive_buf[512];

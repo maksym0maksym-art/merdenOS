@@ -1,6 +1,6 @@
 # Disk DescriptorFile
 version=1
-CID=59058e94
+CID=0db7196c
 parentCID=ffffffff
 createType="monolithicFlat"
 
@@ -15,5 +15,12 @@ ddb.encoding = "windows-1251"
 ddb.geometry.cylinders = "130"
 ddb.geometry.heads = "16"
 ddb.geometry.sectors = "63"
-ddb.longContentID = "433a6b41591784228e0ee03c59058e94"
+ddb.longContentID = "ecba7f3972129ef4342bc8420db7196c"
 ddb.virtualHWVersion = "4"
+ddb.uuid.image="eb6de9ba-b20b-410a-b0f5-f4aa76cc1f9a"
+ddb.uuid.modification="cea574fe-ded9-439e-a297-d14b8bbfbdf4"
+ddb.uuid.parent="00000000-0000-0000-0000-000000000000"
+ddb.uuid.parentmodification="00000000-0000-0000-0000-000000000000"
+ddb.geometry.biosCylinders="130"
+ddb.geometry.biosHeads="16"
+ddb.geometry.biosSectors="63"

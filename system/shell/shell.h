@@ -43,6 +43,8 @@ void blink_cursor(void);
 
 void shell_editor_start(const char *file_name);
 
+void shell_print_int(int num);
+
 void shell_editor_save_and_exit(void);
 
 void shell_editor_cancel(void);

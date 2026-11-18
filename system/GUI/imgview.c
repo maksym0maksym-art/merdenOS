@@ -4,6 +4,11 @@
 #include "../../kernel/headers/usbfs.h"
 #include "../../kernel/headers/memory.h"
 
+/* Розмітка цього застосунку розрахована на шрифт 8x18 — лишаємо його тут,
+ * поки інтерфейс не перероблено під основний UI_FONT. */
+#define gui_draw_text(x, y, s, c)  gui_draw_text_font((x), (y), (s), (c), FONT_DEFAULT)
+#define gui_draw_char(x, y, ch, c) gui_draw_char_font((x), (y), (ch), (c), FONT_DEFAULT)
+
 /* Переглядач PNG: відкривається з провідника (файли *.png на флешці).
  * Клавіші: F — вписати/показати як є, Esc або Q — закрити. Прозорі місця — на «шаховому» фоні. */
 
