@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := all
 EFI_CC = gcc
 EFI_CRFLAGS = -I /usr/include/efi -I /usr/include/efi/x86_64 -fPIC -fshort-wchar -mno-red-zone -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers
+LIBGCC := $(shell gcc -m32 -print-libgcc-file-name) 
 
 CFLAGS = -m32 -ffreestanding -fno-pie -fno-pic -g -O0 -fno-stack-protector -fexec-charset=CP1251 -DFS_NAMES_CP1251
 LDFLAGS = -m elf_i386 -nostdlib -T kernel/linker/linker.ld
@@ -21,7 +22,14 @@ grub-blobs:
 	cd build/grub && for f in grub_bios_boot.bin grub_bios_core.bin grub_efi.bin grub_installed.cfg; do \
 		objcopy -I binary -O elf32-i386 -B i386 $$f ../obj/$$(echo $$f | tr . _).o || exit 1; done
 
-all: grub-blobs
+# Шпалери тем: PNG з kernel/images/wp вбудовуються в ядро як сирі дані (як grub-blobs).
+# Символи _binary_<імʼя>_png_start / _end використовує system/GUI/theme.c.
+wallpapers:
+	mkdir -p build/obj
+	cd kernel/images/wp && for f in *.png; do \
+		objcopy -I binary -O elf32-i386 -B i386 $$f ../../../build/obj/wp_$$(echo $$f | tr . _).o || exit 1; done
+
+all: grub-blobs wallpapers
 	mkdir -p build/obj build/bin build/iso/boot/grub build/iso/EFI/BOOT
 
 	gcc $(OPT_CFLAGS) -c kernel/kernel.c -o build/obj/kernel.o
@@ -29,10 +37,14 @@ all: grub-blobs
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/keyboard.c -o build/obj/keyboard.o
 	gcc $(CFLAGS) -c kernel/code/errors/kernel-panic.c -o build/obj/kp.o
 	gcc $(CFLAGS) -c kernel/code/drivers/gpu/intel_gpu.c -o build/obj/gpu.o
+	gcc $(CFLAGS) -c kernel/code/drivers/gpu/bga.c -o build/obj/bga.o
+	gcc $(CFLAGS) -c kernel/code/drivers/net/wifi.c -o build/obj/wifi.o
+	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/wifi_crypto.c -o build/obj/wifi_crypto.o
 	gcc $(OPT_CFLAGS) -c standarts_lib/stdio.c -o build/obj/stdio.o
 	gcc $(CFLAGS) -c kernel/code/GDT/GDT.c -o build/obj/GDT.o
 	gcc $(CFLAGS) -c kernel/IDT/IDT.c -o build/obj/IDT.o
 	gcc $(CFLAGS) -c kernel/code/system.c -o build/obj/system.o
+	gcc $(CFLAGS) -c kernel/code/drivers/mushka/usb_net.c -o build/obj/usb_net.o
 	gcc $(CFLAGS) -c kernel/code/PIC/PIC.c -o build/obj/PIC.o
 	gcc $(OPT_CFLAGS) -c system/shell/shell.c -o build/obj/shell.o
 	gcc $(OPT_CFLAGS) -c system/setup/merden_cfg.c -o build/obj/merden_cfg.o 
@@ -40,6 +52,7 @@ all: grub-blobs
 	gcc $(FAST_CFLAGS) -c kernel/fonts/font.c -o build/obj/font.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/netdev.c -o build/obj/netdev.o 
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/NET.c -o build/obj/NET.o
+	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/iwl.c -o build/obj/iwl.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/net_udp.c -o build/obj/net_udp.o
 	gcc $(OPT_CFLAGS) -x c -c kernel/code/drivers/net/net_cmd.c -o build/obj/net_cmd.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/E1000.c -o build/obj/E1000.o
@@ -52,6 +65,7 @@ all: grub-blobs
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/bmp.c -o build/obj/bmp.o
 	gcc $(CFLAGS) -c kernel/code/drivers/mushka/pci.c -o build/obj/pci.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/mushka/uhci.c -o build/obj/uhci.o
+	gcc $(OPT_CFLAGS) -c kernel/code/drivers/mushka/cursor_clean.c -o build/obj/cursor_clear.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/mushka/usb.c -o build/obj/usb.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/mushka/usb_mem.c -o build/obj/usb_mem.o
 	g++ -m32 -ffreestanding -fno-exceptions -fno-rtti -fno-stack-protector -c kernel/code/drivers/pc_speaker.cpp -o build/obj/speaker.o
@@ -86,10 +100,14 @@ all: grub-blobs
 	gcc $(CFLAGS) -O2 -c system/GUI/browser/web_core.c -o build/obj/web_core.o
 	gcc $(CFLAGS) -O2 -c system/GUI/browser/web_css.c -o build/obj/web_css.o
 	gcc $(CFLAGS) -O2 -c system/GUI/browser/web_layout.c -o build/obj/web_layout.o
+	gcc $(CFLAGS) -c kernel/code/usermode/upaging.c -o build/obj/upaging.o
+	gcc $(CFLAGS) -c kernel/code/usermode/uproc.c -o build/obj/uproc.o
+	gcc $(CFLAGS) -c kernel/code/usermode/uembed.c -o build/obj/uembed.o
 	gcc $(CFLAGS) -O2 -c system/GUI/browser/web_js.c -o build/obj/web_js.o
 	gcc $(CFLAGS) -O2 -c system/GUI/browser/web_svg.c -o build/obj/web_svg.o
 	gcc $(CFLAGS) -O2 -c system/GUI/browser/browser_pages.c -o build/obj/browser_pages.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/net_tls.c    -o build/obj/net_tls.o
+	gcc $(CFLAGS) -c kernel/code/usermode/usermode.c -o build/obj/usermode.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/net/Net_crypto.c -o build/obj/net_crypto.o
 	gcc $(OPT_CFLAGS) -c system/GUI/browser/browser.c -o build/obj/browser.o
 	nasm -f elf32 kernel/schluder/switch.asm -o build/obj/switch.elf
@@ -99,7 +117,6 @@ all: grub-blobs
 	gcc $(OPT_CFLAGS) -c MerdenLanguage/merden.c -o build/obj/merden.o 
 	gcc $(OPT_CFLAGS) -c Python/mpy.c -o build/obj/mpy.o
 	gcc $(OPT_CFLAGS) -c kernel/code/drivers/klog.c -o build/obj/klog.o
-	gcc $(OPT_CFLAGS) -c system/GUI/clipboard.c -o build/obj/clipboard.o
 	nasm -f elf32 kernel/boot/boot.asm -o build/obj/boot.elf
 	nasm -f elf32 kernel/IDT/IDT.asm -o build/obj/IDT_ASM.elf
 	nasm -f elf32 kernel/code/GDT/GDT_realmode.asm -o build/obj/gd_rm.elf
@@ -114,6 +131,8 @@ all: grub-blobs
 	gcc $(OPT_CFLAGS) -c kernel/filesystems/fat32_mkfs.c -o build/obj/fat32_mkfs.o
 	gcc $(OPT_CFLAGS) -c kernel/code/memory/bootmod.c -o build/obj/bootmod.o
 	gcc $(FAST_CFLAGS) -c system/GUI/terminal.c -o build/obj/terminal.o
+	gcc $(FAST_CFLAGS) -c system/GUI/theme.c -o build/obj/theme.o
+	gcc $(FAST_CFLAGS) -c system/GUI/settings.c -o build/obj/settings.o
 	gcc $(CFLAGS) -O2 -c system/GUI/editor.c -o build/obj/editor.o
 	gcc $(FAST_CFLAGS) -c system/GUI/pain.c  -o build/obj/paint.o
 	gcc $(FAST_CFLAGS) -c system/GUI/explorer.c  -o build/obj/explorer.o
@@ -132,15 +151,23 @@ all: grub-blobs
 		build/obj/netdev.o \
 		build/obj/usb_msc.o \
 		build/obj/usb_dbg.o \
+		build/obj/usermode.o \
 		build/obj/net_tls.o \
 		 build/obj/net_crypto.o \
 		build/obj/usb_libc.o \
+		build/obj/usb_net.o \
 		build/obj/net_udp.o \
 		build/obj/fat32.o \
 		build/obj/exfat_fs.o \
 		build/obj/pmm.o \
 		build/obj/memory.o \
 		build/obj/gpu.o \
+		build/obj/bga.o \
+		build/obj/wifi.o \
+		build/obj/upaging.o \
+		build/obj/uproc.o \
+		build/obj/uembed.o \
+		build/obj/wifi_crypto.o \
 		build/obj/schluder.o \
 		build/obj/net_tcp.o \
 		build/obj/net_http.o \
@@ -167,6 +194,7 @@ all: grub-blobs
 		build/obj/paint.o \
 		build/obj/acpi.o \
 		build/obj/console.o \
+		build/obj/iwl.o \
 		build/obj/editor.o \
 		build/obj/wallpaper.o \
 		build/obj/pci_dump.o \
@@ -182,7 +210,11 @@ all: grub-blobs
 		build/obj/gui.o \
 		build/obj/merden_cfg.o \
 		build/obj/terminal.o \
+		build/obj/theme.o \
+		build/obj/settings.o \
+		build/obj/wp_*.o \
 		build/obj/mouse.o \
+		build/obj/cursor_clear.o \
 		build/obj/i2c_dw.o \
 		build/obj/i2c_hid.o \
 		build/obj/touchpad.o \
@@ -193,7 +225,6 @@ all: grub-blobs
 		build/obj/usb.o \
 		build/obj/uhci.o \
 		build/obj/pci.o \
-		build/obj/clipboard.o \
 		build/obj/ram_files.o \
 		build/obj/bmp.o \
 		build/obj/hardware.o \
@@ -217,6 +248,7 @@ all: grub-blobs
 		build/obj/PIC.o \
 		build/obj/shell.o \
 		build/obj/IDE.o \
+		$(LIBGCC) \
 		-o build/bin/kernel.bin
 
 	cp build/bin/kernel.bin build/iso/boot/kernel.bin
@@ -228,6 +260,7 @@ all: grub-blobs
 	echo 'menuentry "MerdenOS" {' >> build/iso/boot/grub/grub.cfg
 	echo '    multiboot2 /boot/kernel.bin' >> build/iso/boot/grub/grub.cfg
 	echo '    module2 /boot/kernel.bin kernel.bin' >> build/iso/boot/grub/grub.cfg
+	for f in extra/*; do if [ -f "$$f" ]; then cp "$$f" build/iso/boot/; echo "    module2 /boot/$$(basename $$f) $$(basename $$f)" >> build/iso/boot/grub/grub.cfg; fi; done
 	echo '    boot' >> build/iso/boot/grub/grub.cfg
 	echo '}' >> build/iso/boot/grub/grub.cfg
 	grub-mkrescue -o build/MerdenOS.iso build/iso

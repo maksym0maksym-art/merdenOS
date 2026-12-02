@@ -6,6 +6,9 @@
 #include "headers/keyboard.h"
 #include "headers/system.h"
 #include "headers/framebuffer.h"
+#include "headers/bga.h"
+#include "headers/intel_gpu.h"
+#include "code/drivers/net/wifi.h"
 #include "headers/IDE_drive.h"
 #include <stdint.h>
 #include "../system/setup/merden_cfg.h"
@@ -57,6 +60,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr)
     scheduler_init();              /* слот 0 = цей потік; інші задачі — через add_tasks() */
 
     framebuffer_init(mbi_addr);
+    bga_init();
+    wifi_init();                   /* PCI Wi-Fi probe; "wifi=demo" in the GRUB cmdline adds a virtual adapter for UI tests */                    /* VirtualBox/QEMU: own resolution via Bochs VBE (res=WxH in GRUB cmdline) */
+    intel_gpu_init();
 
     if (framebuffer_addr == 0)
         while (1);

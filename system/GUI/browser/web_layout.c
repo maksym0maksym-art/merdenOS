@@ -1384,7 +1384,7 @@ static void form_query(wpage *pg, wnode *form, char *out, int cap) {
             const char *t = c->tag == TAG_INPUT ? input_type(c) : "text";
             int ok = nm && nm[0] && !w_ieq(t, "submit") && !w_ieq(t, "button") && !w_ieq(t, "reset");
             if ((w_ieq(t, "checkbox") || w_ieq(t, "radio")) && !dom_attr(c, "checked")) ok = 0;
-            if (ok && w_ieq(t, "hidden")) { const char *hv = dom_attr(c, "value"); if (!hv || !hv[0] || w_len(hv) > 60) ok = 0; }
+            if (ok && w_ieq(t, "hidden")) { const char *hv = dom_attr(c, "value"); if (!hv || !hv[0] || w_len(hv) > 12) ok = 0; }
             if (ok) {
                 const char *v;
                 char tmp[96];

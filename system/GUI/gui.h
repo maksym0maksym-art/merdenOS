@@ -155,6 +155,7 @@ gui_window_t *gui_calc_open(void);
 gui_window_t *gui_explorer_open(void);
 gui_window_t *gui_image_open(const char *path);
 gui_window_t *gui_browser_open(const char *url);   /* NULL or "" -> about:home */  
+gui_window_t *gui_settings_open(void);   /* теми і прозорість (settings.c) */
 
 int gui_add_label(gui_window_t *win, int x, int y, const char *text, uint32_t color);
 int gui_add_button(gui_window_t *win, int x, int y, int w, int h, const char *text,
@@ -180,6 +181,12 @@ void gui_bench(char *out, int n);   /* терміналові команда gfx
 void gui_draw_image(int x, int y, int w, int h, const uint32_t *src, int sw, int sh);
 
 int gui_set_wallpaper_png(const uint8_t*, uint32_t);  int gui_set_wallpaper(const uint8_t*, uint32_t);
+
+/* Роздільність екрана (працює, якщо драйвер BGA активний: VirtualBox VBoxVGA / QEMU std VGA) */
+int  gui_resolution_count(void);                       /* скільки режимів зараз доступні */
+int  gui_resolution_get(int i, int *w, int *h);        /* i-тий доступний режим; 1 — ок */
+void gui_get_resolution(int *w, int *h);               /* поточна */
+void gui_request_resolution(int w, int h);             /* застосується на початку наступного кадру */
 
 #ifdef __cplusplus
 }

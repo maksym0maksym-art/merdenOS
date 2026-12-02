@@ -14,7 +14,12 @@
 #include "../../standarts_lib/charset.h"
 #include "../../kernel/headers/klog.h"
 #include "../../kernel/headers/memory.h"
+#include "../../kernel/headers/bga.h"
+#include "../../kernel/code/drivers/net/net.h"
+#include "../../kernel/code/drivers/net/wifi.h"
+#include "../../kernel/headers/intel_gpu.h"
 #include "icons.h"
+#include "theme.h"
 extern int tp_swipe_pop(void);
 
 #define GUI_MAX_W 1920
@@ -68,14 +73,17 @@ static int tb_ctx_x;
 #endif
 
 #define C_DESKTOP    0x1E3A5F
-#define C_TASKBAR    0x1F1A0F   /* RGB(31, 26, 15) */
-#define C_TASKLINE   0x4A3F28
-#define C_TASKTEXT   0xC8C8C8
-#define C_BORDER     0xD4AF37
-#define C_BORDER_OFF 0x8A7425
-#define C_TITLE_ON   0x000000
-#define C_TITLE_OFF  0x6B7280
-#define C_TITLETEXT  0xFFFFFF
+/* кольори беруться з активної теми (theme.c) — перемикається на льоту з Settings */
+#define C_TASKBAR    (g_theme->panel)
+#define C_TASKLINE   (g_theme->line)
+#define C_TASKTEXT   (g_theme->text)
+#define C_BORDER     (g_theme->accent)
+#define C_BORDER_OFF (g_theme->accent_off)
+#define C_TITLE_ON   (g_theme->title_on)
+#define C_TITLE_OFF  (g_theme->title_off)
+#define C_TITLETEXT  (g_theme->title_text)
+#define C_TASKDIM    (g_theme->dim)
+#define C_ONACCENT   (g_theme->on_accent)
 #define C_CLIENT     0xEDEDED
 #define C_CLOSE      0xC0392B
 #define C_TBTN       0x3C5FA8
@@ -103,6 +111,8 @@ static gui_taskbar_position_t taskbar_position = GUI_TASKBAR_POS_TOP;
 #define CLOCK_W (UI_FW * 5)
 #define CLOCK_X() (W - CLOCK_W - 6)
 #define FLAG_X()  (CLOCK_X() - 10 - FLAG_W)
+#define NET_W     22
+#define NET_X()   (FLAG_X() - 8 - NET_W)
 
 static const char start_icon[START_ICON_H][START_ICON_W + 1] = {
     "              ..          ",
@@ -161,7 +171,7 @@ struct gui_window {
     int  x, y, w, h;
     const char *title;
     int  minimized, maximized, resizable;
-    int  ctl_open;                  /* 1: у заголовку розкриті значки  x  -  []  */
+    int  ctl_open;                  /* 1: праворуч у заголовку розкриті кнопки  -  []  x */
     int  rx, ry, rw, rh;
     int  floating;
     int  alpha;
@@ -191,6 +201,9 @@ static uint32_t  buf_px;
 static int      xmap[GUI_MAX_W];
 static int      have_wall;
 static int      W, H;
+static const uint8_t *wp_data;   /* шпалери запам'ятовуємо, щоб перемалювати їх після зміни роздільності */
+static uint32_t wp_size;
+static int pend_w, pend_h;       /* відкладений запит на зміну роздільності */
 
 static rect_t clip;
 
@@ -1119,32 +1132,39 @@ static void fill_round(int x, int y, int w, int h, int r, uint32_t c, int top, i
 }
 
 /* ---------------------------------------------------------------- */
-/*  Керування вікном у заголовку: стрілка > розкриває  x < - []        */
-/*  Значки без рамок — просто малі фігури; клік ловить зона CTL_SLOT.  */
+/*  Керування вікном у заголовку:                                     */
+/*  стрілка > / < на самому ЛІВОМУ краю показує/ховає білі кнопки     */
+/*  -  []  x  у ПРАВІЙ частині заголовка.                             */
+/*  []  = віконний режим (floating <-> tiling).                       */
 /* ---------------------------------------------------------------- */
 #define CTL_SLOT    22          /* ширина зони кліку одного значка */
 #define CTL_G       9           /* розмір самої фігури */
-#define CTL_X0      6           /* відступ першого значка від лівого краю заголовка */
-/* порядок значків = слоти зліва направо:  [x] [стрілка] [-] [[]]
- * Стрілка завжди в одному й тому ж місці (слот 1), щоб повторний клік не влучив у x */
-enum { CTL_CLOSE = 0, CTL_ARROW, CTL_MIN, CTL_MAX };
-#define C_CTL_CLOSE 0xE0604F
-#define C_CTL_MIN   0xD4AF37
-#define C_CTL_MAX   0xD4AF37
+#define CTL_X0      6           /* відступ від краю заголовка */
+enum { CTL_ARROW = 0, CTL_MIN, CTL_MAX, CTL_CLOSE, CTL_COUNT };
+#define C_CTL_ARROW C_TITLETEXT
+#define C_CTL_CLOSE 0xE0604F    /* червоний */
+#define C_CTL_MIN   0xD4AF37    /* жовтий */
+#define C_CTL_MAX   0xD4AF37    /* жовтий */
 
-static int ctl_slot_x(const gui_window_t *w, int i) { return w->x + BORDER + CTL_X0 + i * CTL_SLOT; }
-/* закрито: текст іде одразу після стрілки (слот 2); розкрито — після всіх чотирьох слотів */
-static int title_text_x(const gui_window_t *w) { return ctl_slot_x(w, w->ctl_open ? 4 : 2) + 4; }
+static int ctl_slot_x(const gui_window_t *w, int i) {
+    if (i == CTL_ARROW) return w->x + BORDER + CTL_X0;
+    return w->x + w->w - BORDER - CTL_X0 - (CTL_COUNT - i) * CTL_SLOT;
+}
+static int title_text_x(const gui_window_t *w) { return ctl_slot_x(w, CTL_ARROW) + CTL_SLOT + 4; }
+/* праворуч текст заголовка закінчується перед кнопками (якщо розкриті) */
+static int title_text_x1(const gui_window_t *w) {
+    return w->ctl_open ? ctl_slot_x(w, CTL_MIN) - 4 : w->x + w->w - BORDER - 8;
+}
 
 /* Який значок під точкою (x,y): CTL_* або -1 */
 static int ctl_hit(const gui_window_t *w, int x, int y) {
     if (y < w->y + BORDER || y >= w->y + BORDER + GUI_TITLE_H) return -1;
-    int rx = x - (w->x + BORDER + CTL_X0);
-    if (rx < 0) return -1;
-    int i = rx / CTL_SLOT;
-    if (i > CTL_MAX) return -1;
-    if (!w->ctl_open && i != CTL_ARROW) return -1;   /* закрито — активна лише стрілка */
-    return i;
+    int ax = ctl_slot_x(w, CTL_ARROW);
+    if (x >= ax && x < ax + CTL_SLOT) return CTL_ARROW;
+    if (!w->ctl_open) return -1;
+    int rx = x - ctl_slot_x(w, CTL_MIN);
+    if (rx < 0 || rx >= 3 * CTL_SLOT) return -1;
+    return CTL_MIN + rx / CTL_SLOT;
 }
 
 /* Крапка завтовшки 2 піксели, обрізана по [bx, bx+g) — щоб діагоналі виходили рівними */
@@ -1183,11 +1203,11 @@ static void ctl_glyph(int slot_x, int cy, int kind, int open, uint32_t c) {
 
 static void draw_controls(const gui_window_t *win) {
     int cy = win->y + BORDER + GUI_TITLE_H / 2;
-    ctl_glyph(ctl_slot_x(win, CTL_ARROW), cy, CTL_ARROW, win->ctl_open, C_TITLETEXT);
+    ctl_glyph(ctl_slot_x(win, CTL_ARROW), cy, CTL_ARROW, win->ctl_open, C_CTL_ARROW);
     if (!win->ctl_open) return;
-    ctl_glyph(ctl_slot_x(win, CTL_CLOSE), cy, CTL_CLOSE, 0, C_CTL_CLOSE);
     ctl_glyph(ctl_slot_x(win, CTL_MIN),   cy, CTL_MIN,   0, C_CTL_MIN);
     ctl_glyph(ctl_slot_x(win, CTL_MAX),   cy, CTL_MAX,   0, C_CTL_MAX);
+    ctl_glyph(ctl_slot_x(win, CTL_CLOSE), cy, CTL_CLOSE, 0, C_CTL_CLOSE);
 }
 
 static void draw_window(const gui_window_t *win, int active) {
@@ -1201,7 +1221,7 @@ static void draw_window(const gui_window_t *win, int active) {
     {
         rect_t saved = clip;
         int x0 = imax(win->x + BORDER, clip.x), y0 = imax(win->y + BORDER, clip.y);
-        int x1 = imin(win->x + win->w - BORDER - 8, clip.x + clip.w);
+        int x1 = imin(title_text_x1(win), clip.x + clip.w);
         int y1 = imin(win->y + BORDER + GUI_TITLE_H, clip.y + clip.h);
         if (x1 > x0 && y1 > y0) {
             clip.x = x0; clip.y = y0; clip.w = x1 - x0; clip.h = y1 - y0;
@@ -1378,35 +1398,38 @@ void gui_draw_char_scaled(int x, int y, char ch, uint32_t color, int s) {
     }
 }
 
-/* Індекси: 0 APP, 1 TERMINAL, 2 EDITOR, 3 CALC, 4 POWER, 5 PAINT, 6 FILES, 7 BROWSER (додатковий).
+/* Індекси: 0 APP, 1 TERMINAL, 2 EDITOR, 3 CALC, 4 POWER, 5 PAINT, 6 FILES, 7 BROWSER, 8 SETTINGS (додаткові).
  * Якщо в gui.h порядок GUI_ICON_* інший — переставте рядки в цих двох таблицях. */
-#define ICON_BROWSER_ID 7
-static const uint32_t *const menu_icon32[8] = {
-    icon_app, icon_terminal, icon_editor, icon_calc, icon_power, icon_paint, icon_folder, icon_browser
+#define ICON_BROWSER_ID  7
+#define ICON_SETTINGS_ID 8
+static const uint32_t *const menu_icon32[9] = {
+    icon_app, icon_terminal, icon_editor, icon_calc, icon_power, icon_paint, icon_folder, icon_browser, icon_settings
 };
-static const uint32_t *const menu_icon16[8] = {
-    icon_app_16, icon_terminal_16, icon_editor_16, icon_calc_16, icon_power_16, icon_paint_16, icon_folder_16, icon_browser_16
+static const uint32_t *const menu_icon16[9] = {
+    icon_app_16, icon_terminal_16, icon_editor_16, icon_calc_16, icon_power_16, icon_paint_16, icon_folder_16, icon_browser_16, icon_settings_16
 };
 
 /* s==1 -> 16x16 (окремий рендер), s==2 -> 32x32 один до одного, більше — збільшення */
 static void draw_menu_icon(int id, int x, int y, int s) {
-    if (id < 0 || id > 7) id = 0;
+    if (id < 0 || id > 8) id = 0;
     if (s <= 1) gui_draw_image(x, y, 16, 16, menu_icon16[id], 16, 16);
     else        gui_draw_image(x, y, 16 * s, 16 * s, menu_icon32[id], 32, 32);
 }
 
-/* У gui.h немає окремої іконки для браузера: якщо пункт/вікно має загальну іконку APP
- * і назва починається з "Browser" — беремо глобус. */
+/* У gui.h немає окремих іконок для браузера й налаштувань: якщо пункт/вікно має загальну іконку APP
+ * і назва починається з "Browser" / "Settings" — беремо глобус / шестерню. */
+static int label_starts(const char *label, const char *key) {
+    for (int i = 0; key[i]; i++) {
+        char c = label[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != key[i]) return 0;
+    }
+    return 1;
+}
 static int resolve_icon(int icon, const char *label) {
-    static const char key[] = "browser";
     if (icon == GUI_ICON_APP && label) {
-        int i = 0;
-        for (; key[i]; i++) {
-            char c = label[i];
-            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-            if (c != key[i]) return icon;
-        }
-        return ICON_BROWSER_ID;
+        if (label_starts(label, "browser"))  return ICON_BROWSER_ID;
+        if (label_starts(label, "settings")) return ICON_SETTINGS_ID;
     }
     return icon;
 }
@@ -1427,14 +1450,14 @@ static void draw_task_icon(int x, int y, int icon_id, int scale)
 #define MENU_SB_W      8
 #define MENU_CARD_W    (MENU_PW - MENU_PAD - MENU_SB_W - 2 * MENU_PAD)
 
-#define MC_PANEL   0x2B2B2B
-#define MC_BORDER  0x5A5A5A
-#define MC_SEARCH  0x1C1C1C
-#define MC_CARD    0x3A3A3A
-#define MC_CARD_ON 0x5C5C5C
-#define MC_TEXT    0xEDEDED
-#define MC_DIM     0x9A9A9A
-#define MC_THUMB   0xB0B0B0
+#define MC_PANEL   (g_menu_pal.panel)
+#define MC_BORDER  (g_menu_pal.border)
+#define MC_SEARCH  (g_menu_pal.search)
+#define MC_CARD    (g_menu_pal.card)
+#define MC_CARD_ON (g_menu_pal.card_on)
+#define MC_TEXT    (g_menu_pal.text)
+#define MC_DIM     (g_menu_pal.dim)
+#define MC_THUMB   (g_menu_pal.thumb)
 
 typedef struct { const char *label; int icon; void (*fn)(void); } menu_item_t;
 #define PW_N     4
@@ -1856,6 +1879,189 @@ static void draw_menu(void) {
 
 static int ws_x0(void) { return (W - GUI_WORKSPACES * WS_CELL_W) / 2; }
 
+/* ================= Network indicator + manager (GNOME-style popup) ================= */
+#define NET_PAD     8
+#define NET_ROW_H   (UI_FH + 8)
+#define NET_ROWS    15
+#define NET_AP_ROWS 6
+#define NET_COLS    40
+static int  net_open, net_pass_mode, net_sel, net_pass_len, net_last_state = -1;
+static char net_pass[64], net_msg[48];
+
+static int net_state_code(void) {      /* 0 offline, 1 wired, 2..5 Wi-Fi signal level */
+    if (wifi_state() == WIFI_CONNECTED) { int r = wifi_rssi(); return r > -55 ? 5 : r > -65 ? 4 : r > -75 ? 3 : 2; }
+    return net_link_up() ? 1 : 0;
+}
+static void net_icon_rect(int *x, int *y, int *w, int *h) {
+    if (taskbar_vertical()) { *x = taskbar_x() + (GUI_TASKBAR_W - NET_W) / 2; *y = H - 76; *w = NET_W; *h = 18; }
+    else { *x = NET_X(); *y = taskbar_y() + (GUI_TASKBAR_H - FLAG_H) / 2; *w = NET_W; *h = FLAG_H; }
+}
+static void net_popup_rect(int *x, int *y, int *w, int *h) {
+    *w = NET_COLS * UI_FW + 2 * NET_PAD;
+    *h = NET_ROWS * NET_ROW_H + 2 * NET_PAD;
+    if (*w > W - 8) *w = W - 8;
+    if (taskbar_vertical()) {
+        *x = taskbar_position == GUI_TASKBAR_POS_RIGHT ? W - GUI_TASKBAR_W - *w - 4 : GUI_TASKBAR_W + 4;
+        *y = H - *h - 4;
+    } else {
+        *x = W - *w - 6;
+        *y = taskbar_position == GUI_TASKBAR_POS_TOP ? GUI_TASKBAR_H + 4 : H - GUI_TASKBAR_H - 4 - *h;
+    }
+    if (*y < 4) *y = 4;
+}
+static void inv_net(void) { int x, y, w, h; net_popup_rect(&x, &y, &w, &h); gui_invalidate_rect(x, y, w, h); inv_taskbar(); }
+
+static void net_bars(int x, int y, int lit) {      /* 4 small bars, lit = 0..4 */
+    for (int i = 0; i < 4; i++) gfx_fill(x + i * 5, y + 12 - (4 + i * 3), 3, 4 + i * 3, i < lit ? MC_TEXT : C_TASKDIM);
+}
+static void draw_net_icon(void) {
+    int x, y, w, h; net_icon_rect(&x, &y, &w, &h);
+    int st = net_state_code(), lit = st == 0 ? 0 : st == 1 ? 4 : st - 1;
+    int bx = x + (w - 18) / 2;
+    for (int i = 0; i < 4; i++) {
+        int bh = 4 + i * 4;
+        gfx_fill(bx + i * 5, y + h - 3 - bh, 3, bh, i < lit ? C_TASKTEXT : C_TASKDIM);
+    }
+    if (st == 0) gfx_fill(bx, y + h - 2, 18, 2, 0xE63946);
+}
+static int net_cat(char *d, int cap, int n, const char *s) { while (*s && n < cap - 1) d[n++] = *s++; d[n] = 0; return n; }
+static void net_row_text(int r, const char *s, uint32_t col, int xoff) {
+    int x, y, w, h; net_popup_rect(&x, &y, &w, &h);
+    gfx_text(x + NET_PAD + 4 + xoff, y + NET_PAD + r * NET_ROW_H + (NET_ROW_H - UI_FH) / 2, s, col);
+}
+static void net_row_card(int r, int on) {
+    int x, y, w, h; net_popup_rect(&x, &y, &w, &h);
+    gfx_rfill_a(x + 6, y + NET_PAD + r * NET_ROW_H, w - 12, NET_ROW_H - 3, on ? MC_CARD_ON : MC_CARD, 256);
+}
+
+static void draw_net_popup(void) {
+    if (!net_open) return;
+    int x, y, w, h; net_popup_rect(&x, &y, &w, &h);
+    gfx_rfill_a(x, y, w, h, MC_PANEL, 256);
+    gfx_fill(x + 3, y, w - 6, 1, MC_BORDER);
+    gfx_fill(x + 3, y + h - 1, w - 6, 1, MC_BORDER);
+    gfx_fill(x, y + 3, 1, h - 6, MC_BORDER);
+    gfx_fill(x + w - 1, y + 3, 1, h - 6, MC_BORDER);
+    char b[64], ip[20]; int n;
+    net_row_text(0, "Network", MC_TEXT, 0);
+    n = net_cat(b, 64, 0, "Wired: "); net_cat(b, 64, n, net_link_up() ? "connected" : "no link");
+    net_row_text(1, b, MC_TEXT, 0);
+    if (net_ready()) {
+        n = net_cat(b, 64, 0, "  IP "); net_fmt_ip(ip, net_get_ip()); n = net_cat(b, 64, n, ip);
+        n = net_cat(b, 64, n, "  gw "); net_fmt_ip(ip, net_get_gw()); net_cat(b, 64, n, ip);
+        net_row_text(2, b, C_TASKDIM, 0);
+    }
+    if (wifi_present()) {
+        n = net_cat(b, 64, 0, "Wi-Fi: "); net_cat(b, 64, n, wifi_adapter_name());
+        net_row_text(3, b, MC_TEXT, 0);
+        if (wifi_state() == WIFI_CONNECTED) { n = net_cat(b, 64, 0, "  connected to "); net_cat(b, 64, n, wifi_current_ssid()); }
+        else net_cat(b, 64, 0, "  not connected");
+        net_row_text(4, b, C_TASKDIM, 0);
+        net_row_card(5, 0);
+        net_row_text(5, "Scan for networks", MC_TEXT, 6);
+        int cnt = wifi_ap_count();
+        for (int i = 0; i < NET_AP_ROWS && i < cnt; i++) {
+            const wifi_ap_t *ap = wifi_ap(i);
+            int on = (i == net_sel), r = 6 + i;
+            net_row_card(r, on);
+            int lvl = ap->rssi > -55 ? 4 : ap->rssi > -65 ? 3 : ap->rssi > -75 ? 2 : 1;
+            net_bars(x + 6 + 8, y + NET_PAD + r * NET_ROW_H + 4, lvl);
+            n = net_cat(b, 64, 0, ap->ssid);
+            if (n > 24) { b[24] = 0; n = 24; }
+            while (n < 26) b[n++] = ' ';
+            b[n] = 0;
+            n = net_cat(b, 64, n, ap->sec == WIFI_SEC_OPEN ? "open" : ap->sec == WIFI_SEC_PSK ? "secured" : "unsupported");
+            net_row_text(r, b, on ? 0xFFFFFF : MC_TEXT, 28);
+        }
+        if (net_pass_mode) {
+            const wifi_ap_t *ap = wifi_ap(net_sel);
+            n = net_cat(b, 64, 0, "Password for "); net_cat(b, 64, n, ap ? ap->ssid : "");
+            net_row_text(12, b, MC_TEXT, 0);
+            net_row_card(13, 1);
+            for (int i = 0; i < net_pass_len && i < 40; i++) b[i] = '*';
+            b[net_pass_len < 40 ? net_pass_len : 40] = 0;
+            n = net_pass_len < 40 ? net_pass_len : 40; b[n] = '_'; b[n + 1] = 0;
+            net_row_text(13, b, 0xFFFFFF, 6);
+            if (!net_msg[0]) net_row_text(14, "Enter - connect   Esc - cancel", C_TASKDIM, 0);
+        }
+    } else if (wifi_hw_known()) {
+        net_row_text(3, "Wi-Fi: no driver for this card yet", MC_TEXT, 0);
+        n = net_cat(b, 64, 0, "  hardware id "); net_cat(b, 64, n, wifi_hw_id());
+        net_row_text(4, b, C_TASKDIM, 0);
+        net_row_text(5, "  Tell the developer this id", C_TASKDIM, 0);
+    } else {
+        net_row_text(3, "Wi-Fi: no adapter found", MC_TEXT, 0);
+        net_row_text(4, "  (VM: use a real PC or wifi=demo)", C_TASKDIM, 0);
+    }
+    if (net_msg[0]) net_row_text(14, net_msg, 0xE6A23C, 0);
+}
+
+static void net_close(void) { if (!net_open) return; net_open = 0; net_pass_mode = 0; net_pass_len = 0; net_pass[0] = 0; net_msg[0] = 0; inv_net(); }
+static void net_toggle(void) {
+    if (net_open) { net_close(); return; }
+    if (start_open) menu_close();
+    net_open = 1; net_pass_mode = 0; net_msg[0] = 0; net_sel = 0;
+    inv_net();
+}
+static void net_set_msg(const char *s) { int n = 0; while (s[n] && n < 47) { net_msg[n] = s[n]; n++; } net_msg[n] = 0; }
+static void net_do_connect(void) {
+    int r = wifi_connect(net_sel, net_pass_len ? net_pass : 0);
+    net_set_msg(r == 0 ? "Connected" : r == -2 ? "Passphrase must be 8-63 characters" : r == -3 ? "This security type is not supported" : "Connection failed");
+    if (r == 0 || r == -3 || r == -1) { net_pass_mode = 0; }
+    for (int i = 0; i < 64; i++) net_pass[i] = 0;
+    net_pass_len = 0;
+}
+static void net_activate(void) {
+    const wifi_ap_t *ap = wifi_ap(net_sel);
+    net_msg[0] = 0;
+    if (!ap) return;
+    if (ap->sec == WIFI_SEC_PSK) { net_pass_mode = 1; net_pass_len = 0; net_pass[0] = 0; }
+    else net_do_connect();
+}
+static void net_do_scan(void) {
+    int n = wifi_scan();
+    net_sel = 0; net_pass_mode = 0;
+    net_set_msg(n < 0 ? "Scan failed" : n == 0 ? "No networks found" : "Scan finished");
+}
+static int net_mouse(int px, int py) {
+    int ix, iy, iw, ih; net_icon_rect(&ix, &iy, &iw, &ih);
+    if (in_rect(px, py, ix, iy, iw, ih)) { net_toggle(); return 1; }
+    if (!net_open) return 0;
+    int x, y, w, h; net_popup_rect(&x, &y, &w, &h);
+    if (!in_rect(px, py, x, y, w, h)) { net_close(); return 0; }
+    int r = (py - y - NET_PAD) / NET_ROW_H;
+    if (wifi_present()) {
+        if (r == 5) net_do_scan();
+        else if (r >= 6 && r < 6 + NET_AP_ROWS && r - 6 < wifi_ap_count()) { net_sel = r - 6; net_activate(); }
+    }
+    inv_net();
+    return 1;
+}
+static void net_key(const gui_key_t *k) {
+    int c = k->code;
+    if (c == GUI_KEY_ESC) { if (net_pass_mode) { net_pass_mode = 0; net_pass_len = 0; net_pass[0] = 0; net_msg[0] = 0; inv_net(); } else net_close(); return; }
+    if (net_pass_mode) {
+        if (c == GUI_KEY_ENTER) net_do_connect();
+        else if (c == GUI_KEY_BACKSPACE) { if (net_pass_len > 0) net_pass[--net_pass_len] = 0; }
+        else if (c >= 32 && c < 127 && net_pass_len < 63) { net_pass[net_pass_len++] = (char)c; net_pass[net_pass_len] = 0; }
+    } else if (wifi_present()) {
+        int cnt = wifi_ap_count(); if (cnt > NET_AP_ROWS) cnt = NET_AP_ROWS;
+        if (c == GUI_KEY_DOWN && net_sel + 1 < cnt) net_sel++;
+        else if (c == GUI_KEY_UP && net_sel > 0) net_sel--;
+        else if (c == GUI_KEY_ENTER) net_activate();
+        else if (c == 's' || c == 'S') net_do_scan();
+    }
+    inv_net();
+}
+static void net_poll(void) {            /* called with the clock tick: repaint the icon when the link state changes */
+    int s = net_state_code();
+    if (s != net_last_state) {
+        net_last_state = s;
+        int x, y, w, h; net_icon_rect(&x, &y, &w, &h);
+        gui_invalidate_rect(x - 2, y - 2, w + 4, h + 4);
+    }
+}
+
 static void draw_taskbar(void)
 {
     int tx = taskbar_x(), ty = taskbar_y();
@@ -1882,7 +2088,7 @@ static void draw_taskbar(void)
                 tc = C_TASKTEXT;
             } else if (has) {
                 gfx_rfill_a(tx + 8, yy + 2, GUI_TASKBAR_W - 16, WS_CELL_W - 4, C_TASKLINE, 256);
-            } else tc = 0x6A7080;
+            } else tc = C_TASKDIM;
             gfx_char(tx + (GUI_TASKBAR_W - UI_FW) / 2, yy + (WS_CELL_W - UI_FH) / 2, (char)('1' + i), tc);
         }
 
@@ -1893,7 +2099,7 @@ static void draw_taskbar(void)
             for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
                 if (!pool[i].used || pool[i].ws != cur_ws) continue;
                 int yy = iy + k * 36;
-                if (yy + 32 > H - 54) break;
+                if (yy + 32 > H - 80) break;
                 gfx_rfill_a(tx + 8, yy, GUI_TASKBAR_W - 16, 32, C_TASKLINE, 256);
                 draw_task_icon(tx + (GUI_TASKBAR_W - 16) / 2, yy + 8,
                                resolve_icon(pool[i].icon, pool[i].title), scale);
@@ -1905,6 +2111,7 @@ static void draw_taskbar(void)
                  H - 48, clock_txt, C_TASKTEXT);
         if (keyboard_layout == KBD_LAYOUT_UA) gfx_flag_ua(tx + 13, H - 25, 30, 20);
         else                                  gfx_flag_us(tx + 13, H - 25, 30, 20);
+        draw_net_icon();
         return;
     }
 
@@ -1922,9 +2129,9 @@ static void draw_taskbar(void)
             for (int j = 0; j < GUI_MAX_WINDOWS; j++)
                 if (pool[j].used && pool[j].ws == i) { has = 1; break; }
             uint32_t tc = C_TASKTEXT;
-            if (i == cur_ws) { gfx_rfill_a(x + 2, ty + 7, WS_CELL_W - 4, GUI_TASKBAR_H - 14, C_BORDER, 256); tc = 0x101010; }
+            if (i == cur_ws) { gfx_rfill_a(x + 2, ty + 7, WS_CELL_W - 4, GUI_TASKBAR_H - 14, C_BORDER, 256); tc = C_ONACCENT; }
             else if (has) gfx_rfill_a(x + 2, ty + 7, WS_CELL_W - 4, GUI_TASKBAR_H - 14, C_TASKLINE, 256);
-            else tc = 0x6A7080;
+            else tc = C_TASKDIM;
             gfx_char(x + (WS_CELL_W - UI_FW) / 2, cy, (char)('1' + i), tc);
         }
     }
@@ -1941,6 +2148,7 @@ static void draw_taskbar(void)
     int flag_y = ty + (GUI_TASKBAR_H - FLAG_H) / 2;
     if (keyboard_layout == KBD_LAYOUT_UA) gfx_flag_ua(FLAG_X(), flag_y, FLAG_W, FLAG_H);
     else                                  gfx_flag_us(FLAG_X(), flag_y, FLAG_W, FLAG_H);
+    draw_net_icon();
 }
 
 static int taskbar_click(int x, int y)
@@ -2242,6 +2450,7 @@ static void draw_scene(rect_t r) {
     }
     draw_menu();
     draw_taskbar_context_menu();
+    draw_net_popup();
 }
 
 static void flip(rect_t r) {
@@ -2257,6 +2466,7 @@ static void flip(rect_t r) {
 static int vsync_ok = 1;
 
 static void wait_vblank(void) {
+    if (intel_gpu_present() && intel_gpu_wait_vblank()) return;    /* real Intel laptop: hardware frame counter */
     if (!vsync_ok) return;
     uint8_t st = inb(0x3DA);
     if (st == 0xFF) { vsync_ok = 0; return; }          /* порту нема */
@@ -2326,6 +2536,7 @@ static void update_clock(void) {
         if (taskbar_vertical()) gui_invalidate_rect(taskbar_x(), H - 52, GUI_TASKBAR_W, 24);
         else gui_invalidate_rect(CLOCK_X() - 2, taskbar_y(), CLOCK_W + 8, GUI_TASKBAR_H);
     }
+    net_poll();
 }
 
 int gui_init(void) {
@@ -2345,6 +2556,7 @@ int gui_init(void) {
         }
     }
 
+    intel_gpu_init();   /* real hardware: vblank from the Intel display engine (VGA 0x3DA is not wired on UEFI laptops) */
 #if GUI_FB_WRITE_COMBINING
     {
         int wc = framebuffer_enable_wc();      /* швидкий запис у відеопам'ять: менше лагів і розривів */
@@ -2415,6 +2627,7 @@ static int wp_row(uint32_t y, const uint32_t *row, uint32_t w, void *user) {
 }
 
 int gui_set_wallpaper_png(const uint8_t *d, uint32_t size) {
+    wp_data = d; wp_size = size;
     have_wall = 0;
     if (!wall) return 0;
     png_info_t inf;
@@ -2448,6 +2661,7 @@ int gui_set_wallpaper(const uint8_t *d, uint32_t size) {
 
 
 int gui_set_wallpaper_bmp(const uint8_t *d, uint32_t size) {
+    wp_data = d; wp_size = size;
     have_wall = 0;
     if (!wall) return 0;
     if (W == 0 || !d || size < 54 || d[0] != 'B' || d[1] != 'M') return 0;
@@ -2543,8 +2757,8 @@ void gui_window_set_icon(gui_window_t *win, int icon)
         icon = GUI_ICON_APP;
 
     win->icon = icon;
-    if (icon == GUI_ICON_TERMINAL && GUI_TERMINAL_ALPHA < 255)
-        gui_window_set_alpha(win, GUI_TERMINAL_ALPHA);
+    if (icon == GUI_ICON_TERMINAL && theme_term_alpha() < 255)
+        gui_window_set_alpha(win, theme_term_alpha());
     inv_taskbar();
 }
 
@@ -2555,6 +2769,14 @@ void gui_window_set_alpha(gui_window_t *win, int alpha)
     if (alpha > 255) alpha = 255;
     win->alpha = alpha;
     gui_window_invalidate(win);
+}
+
+/* Settings змінив % прозорості: оновити всі відкриті термінали */
+void gui_apply_terminal_alpha(void)
+{
+    for (int i = 0; i < GUI_MAX_WINDOWS; i++)
+        if (pool[i].used && pool[i].icon == GUI_ICON_TERMINAL)
+            gui_window_set_alpha(&pool[i], theme_term_alpha());
 }
 
 void gui_window_close(gui_window_t *win) {
@@ -2801,6 +3023,7 @@ static void handle_key(const gui_key_t *k) {
 
     if (k->code == GUI_KEY_SUPER) { menu_toggle(); return; }
     if (k->ctrl && !k->alt && k->code == GUI_KEY_ESC) { menu_toggle(); return; }
+    if (net_open && !k->ctrl && !k->alt) { net_key(k); return; }
     if (start_open && !k->ctrl && !k->alt) { menu_key(k); return; }
 
     if (k->alt && k->code == GUI_KEY_F4) { if (act) gui_window_request_close(act); return; }
@@ -2894,6 +3117,7 @@ static void on_press(int x, int y) {
             menu_close();
     }
 
+    if (net_mouse(x, y)) return;
     if (taskbar_click(x, y)) return;
 
     gui_window_t *win = window_at(x, y);
@@ -2912,7 +3136,7 @@ static void on_press(int x, int y) {
         if (ci == CTL_ARROW) { win->ctl_open = !win->ctl_open; gui_window_invalidate_title(win); return; }
         if (ci == CTL_CLOSE) { gui_window_request_close(win);   return; }
         if (ci == CTL_MIN)   { gui_window_minimize(win);        return; }
-        if (ci == CTL_MAX)   { gui_window_toggle_maximize(win); return; }
+        if (ci == CTL_MAX)   { gui_window_toggle_floating(win); return; }   /* віконний режим */
         if (!win->maximized) {
             drag_win = win;
             drag_dx = x - win->x;
@@ -2983,8 +3207,97 @@ static void on_release(int x, int y) {
     }
 }
 
+/* ---- зміна роздільності екрана ---- */
+static const uint16_t res_all[][2] = {
+    {640,480},{800,600},{1024,768},{1152,864},{1280,720},{1280,800},
+    {1366,768},{1440,900},{1600,900},{1680,1050},{1920,1080}
+};
+#define RES_ALL_N ((int)(sizeof(res_all) / sizeof(res_all[0])))
+
+int gui_resolution_get(int i, int *w, int *h) {
+    int k = 0;
+    for (int j = 0; j < RES_ALL_N; j++) {
+        if (!bga_mode_ok(res_all[j][0], res_all[j][1])) continue;
+        if (k++ == i) { if (w) *w = res_all[j][0]; if (h) *h = res_all[j][1]; return 1; }
+    }
+    return 0;
+}
+
+int gui_resolution_count(void) {
+    int k = 0;
+    for (int j = 0; j < RES_ALL_N; j++) if (bga_mode_ok(res_all[j][0], res_all[j][1])) k++;
+    return k;
+}
+
+void gui_get_resolution(int *w, int *h) { if (w) *w = W; if (h) *h = H; }
+
+void gui_request_resolution(int w, int h) { pend_w = w; pend_h = h; }
+
+static void apply_resolution(int nw, int nh) {
+    if (nw == W && nh == H) return;
+    if (!bga_mode_ok((uint32_t)nw, (uint32_t)nh)) return;
+
+    /* спершу нові буфери: якщо пам'яті не вистачає, режим не чіпаємо */
+    uint32_t need = (uint32_t)nw * (uint32_t)nh;
+    uint32_t *nb = (uint32_t *)kmalloc((size_t)need * 4u);
+    if (!nb) return;
+    uint32_t *nwl = (uint32_t *)kmalloc((size_t)need * 4u);   /* може бути 0 — тоді без шпалер */
+
+    mouse_cursor_hide();                      /* ще старий режим і старий backbuffer */
+    if (!bga_set_mode((uint32_t)nw, (uint32_t)nh)) {
+        kfree(nb); if (nwl) kfree(nwl);
+        mouse_cursor_show();
+        return;
+    }
+
+    sel_end();
+    start_open = pw_open = 0;
+    net_open = net_pass_mode = 0; net_pass_len = 0; net_pass[0] = 0; net_msg[0] = 0;
+    tb_ctx_open = 0;
+    ws_anim = 0; ws_off = 0;
+    drag_win = size_win = cap_win = 0;
+    press_win = 0; press_btn = 0; drop_target = 0;
+
+    kfree(back); if (wall) kfree(wall);
+    back = nb; wall = nwl; buf_px = need;
+    W = (int)framebuffer_width;
+    H = (int)framebuffer_height;
+    nrr = nfr = 0;
+
+    have_wall = 0;
+    if (wp_data) gui_set_wallpaper(wp_data, wp_size);
+
+    for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+        gui_window_t *w = &pool[i];
+        if (!w->used) continue;
+        w->anim = 0; w->pend_rs = 0; w->dragging = 0;
+        if (win_tiled(w)) continue;               /* tiled перерахуються нижче */
+        if (w->maximized) {
+            w->x = desk_x0(); w->y = desk_y0(); w->w = desk_w(); w->h = desk_h();
+        } else {
+            if (w->w > desk_w()) w->w = desk_w();
+            if (w->h > desk_h()) w->h = desk_h();
+            if (w->x < desk_x0()) w->x = desk_x0();
+            if (w->x + w->w > desk_x1()) w->x = desk_x1() - w->w;
+            if (w->y < desk_y0()) w->y = desk_y0();
+            if (w->y + w->h > desk_y1()) w->y = desk_y1() - w->h;
+        }
+        if (w->rw > desk_w()) w->rw = desk_w();
+        if (w->rh > desk_h()) w->rh = desk_h();
+        notify_resize(w);
+    }
+    for (int ws = 0; ws < GUI_WORKSPACES; ws++) tile_layout_ws(ws);
+
+    fm_x = fm_y = -1;
+    mouse_set_bounds(W, H);
+    mouse_cursor_set_backing(back, W);
+    mouse_cursor_show();
+    gui_invalidate_all();
+}
+
 void gui_frame(void) {
     if (sleeping) { sleep_poll(); return; }
+    if (pend_w) { int a = pend_w, b = pend_h; pend_w = pend_h = 0; apply_resolution(a, b); }
 
     gui_key_t k;
     for (int n = 0; n < 64; n++) {

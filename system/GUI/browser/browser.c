@@ -1,3 +1,4 @@
+
 #include <stdint.h>
 #include "../gui.h"
 #include "browser.h"
@@ -42,8 +43,8 @@ typedef struct {
     gui_window_t *win;
     wpage        *pg;
     webhost_t     host;
-    char          url[256];
-    char          urlbuf[256];
+    char          url[768];
+    char          urlbuf[768];
     int           url_len, url_cur, url_focus;
     int           scroll;
     int           cw, ch;
@@ -171,11 +172,27 @@ static int load_resource(const char *url0, char *buf, int cap, char *err, int er
     return out;
 }
 
+static volatile uint32_t g_res_deadline;     /* після цього моменту підресурси (CSS/JS/картинки) не вантажимо */
+static char g_res_name[96];                  /* що вантажиться зараз — для рядка статусу */
+static void res_note(const char *url) {
+    int l = 0; while (url[l]) l++;
+    int s = l > 90 ? l - 90 : 0, k = 0;
+    while (url[s] && k < 95) g_res_name[k++] = url[s++];
+    g_res_name[k] = 0;
+}
+static int res_expired(void) { return g_res_deadline && (int32_t)(klog_uptime_ms() - g_res_deadline) > 0; }
+
 static int host_fetch(void *u, const char *url, char *buf, int cap) {
     (void)u;
     char err[64];
     if (has_prefix(url, "about:")) return -1;
-    if (has_prefix(url, "http://") || has_prefix(url, "https://")) return net_http_get(url, buf, cap);
+    if (has_prefix(url, "http://") || has_prefix(url, "https://")) {
+        if (res_expired()) return -1;
+        res_note(url);
+        int r = net_http_get(url, buf, cap);
+        g_res_name[0] = 0;
+        return r;
+    }
     return read_file(url, buf, cap, err, sizeof err);
 }
 
@@ -226,11 +243,14 @@ static uint32_t *host_image(void *u, const char *url, int *w, int *h) {
     int remote = has_prefix(url, "http://") || has_prefix(url, "https://");
     int is_svg = ends_with_ci(url, ".svg") || (remote && w_find(url, ".svg") >= 0);
     if (!is_svg && !ends_with_ci(url, ".png") && !(remote && w_find(url, ".png") >= 0)) { img_diag(u, url, "SKIP not png/svg", 0, 0); return 0; }
+    if (remote && res_expired()) return 0;
     uint32_t cap = remote ? 512u * 1024u : 4u * 1024u * 1024u;
     uint8_t *buf = (uint8_t *)kmalloc(cap);
     if (!buf) return 0;
     char err[64];
+    if (remote) res_note(url);
     int n = remote ? net_http_get(url, (char *)buf, (int)cap) : read_file(url, (char *)buf, (int)cap, err, sizeof err);
+    g_res_name[0] = 0;
     uint32_t *px = 0;
     if (n > 0 && is_svg) {
         int sw = *w, sh = *h;     /* requested size from width/height attributes, 0 = intrinsic */
@@ -321,29 +341,37 @@ typedef struct {
     char         err[96];
     int          push;
     uint32_t     t0;
+    wpage       *pg;            /* сторінка, яку збудувала задача */
 } loadjob_t;
 static loadjob_t job;
 extern const char *volatile net_http_stage __attribute__((weak));
 
 static void load_task(void) {
+    job.pg = 0;
     job.n = load_resource(job.url, job.buf, (int)LOAD_MAX, job.err, sizeof job.err);
+    if (job.n >= 0 && job.owner) {
+        br_t *ob = job.owner;
+        g_res_deadline = klog_uptime_ms() + 20000u;      /* на всі підресурси сторінки — 20 с */
+        net_http_stage = "build";
+        job.pg = wpage_new(&ob->host);                    /* HTML/CSS/JS + завантаження CSS/скриптів тут, а не в GUI */
+        if (job.pg) wpage_load(job.pg, job.buf, job.n, job.url);
+    }
+    g_res_deadline = 0;
     job.state = 2;
     task_exit();
 }
 
-static void br_finish(br_t *b, const char *url, char *buf, int n, const char *err, int push) {
+static void br_finish(br_t *b, const char *url, char *buf, int n, const char *err, int push, wpage *npg) {
     b->home = 0;
+    kfree(buf);
     if (n < 0) {
-        kfree(buf);
+        if (npg) wpage_free(npg);
         show_error(b, url, err[0] ? err : "load failed");
+    } else if (!npg) {
+        show_error(b, url, "out of memory");
     } else {
         if (b->pg) wpage_free(b->pg);
-        b->pg = wpage_new(&b->host);
-        if (b->pg) {
-            b->con_n = 0;
-            wpage_load(b->pg, buf, n, url);
-        }
-        kfree(buf);
+        b->pg = npg;
     }
     s_copy(b->url, sizeof b->url, url);
     s_copy(b->urlbuf, sizeof b->urlbuf, url);
@@ -378,10 +406,37 @@ static void show_error(br_t *b, const char *url, const char *why) {
     kfree(html);
 }
 
+/* DuckDuckGo віддає посилання виду //duckduckgo.com/l/?uddg=<URL>&rut=...
+   Витягуємо справжню адресу з uddg і йдемо одразу на сайт. */
+static int br_hexv(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void unwrap_ddg(char *url, int sz) {
+    if (w_find(url, "duckduckgo.com/l/") < 0) return;
+    int p = w_find(url, "uddg=");
+    if (p < 0) return;
+    p += 5;
+    char out[768]; int o = 0;
+    while (url[p] && url[p] != '&' && o < (int)sizeof out - 1) {
+        if (url[p] == '%' && br_hexv(url[p + 1]) >= 0 && br_hexv(url[p + 2]) >= 0) {
+            out[o++] = (char)(br_hexv(url[p + 1]) * 16 + br_hexv(url[p + 2]));
+            p += 3;
+        } else if (url[p] == '+') { out[o++] = ' '; p++; }
+        else out[o++] = url[p++];
+    }
+    out[o] = 0;
+    if (has_prefix(out, "http://") || has_prefix(out, "https://")) s_copy(url, sz, out);
+}
+
 static void br_navigate(br_t *b, const char *url_in, int push) {
     char url[768];
     if (b->url[0] && !has_prefix(url_in, "about:")) web_resolve_url(b->url, url_in, url, sizeof url);
     else s_copy(url, sizeof url, url_in);
+    unwrap_ddg(url, sizeof url);
 
     b->status[0] = 0; b->status_err = 0;
     s_copy(b->status, sizeof b->status, "Loading ");
@@ -421,7 +476,7 @@ static void br_navigate(br_t *b, const char *url_in, int push) {
     b->home = 0;
 
     if (has_prefix(url, "http://") || has_prefix(url, "https://")) {
-        if ((job.state == 2 || job.state == 4) && !job.owner) { kfree(job.buf); job.buf = 0; job.state = 0; }   /* залишок від закритого вікна */
+        if ((job.state == 2 || job.state == 4) && !job.owner) { kfree(job.buf); if (job.pg) wpage_free(job.pg); job.buf = 0; job.pg = 0; job.state = 0; }   /* залишок від закритого вікна */
         if (job.state != 0) {
             s_copy(b->status, sizeof b->status, "Still loading another page, please wait");
             b->home = was_home;
@@ -430,7 +485,8 @@ static void br_navigate(br_t *b, const char *url_in, int push) {
         }
         char *jb = (char *)kmalloc(LOAD_MAX);
         if (!jb) { show_error(b, url, "out of memory"); goto done; }
-        job.buf = jb; job.owner = b; job.push = push; job.n = 0; job.err[0] = 0;
+        job.buf = jb; job.owner = b; job.push = push; job.n = 0; job.err[0] = 0; job.pg = 0;
+        g_res_deadline = 0; g_res_name[0] = 0; b->con_n = 0;
         s_copy(job.url, sizeof job.url, url);
         job.t0 = klog_uptime_ms();
         job.state = 1;
@@ -485,16 +541,40 @@ push_hist:
 static void br_back(br_t *b) { if (b->hi > 0) { b->hi--; char u[768]; s_copy(u, sizeof u, b->hist[b->hi]); br_navigate(b, u, 0); } }
 static void br_fwd(br_t *b) { if (b->hi + 1 < b->hn) { b->hi++; char u[768]; s_copy(u, sizeof u, b->hist[b->hi]); br_navigate(b, u, 0); } }
 
-static void search_url(char *out, int sz, const char *q) {
+/* Внутрішній текст — cp1251, а DuckDuckGo чекає UTF-8 у %XX. */
+static unsigned br_cp1251_to_cp(unsigned c) {
+    if (c < 0x80) return c;
+    if (c >= 0xC0) return 0x410 + (c - 0xC0);
+    switch (c) {
+    case 0xA8: return 0x401; case 0xB8: return 0x451; case 0xAA: return 0x404; case 0xBA: return 0x454;
+    case 0xB2: return 0x406; case 0xB3: return 0x456; case 0xAF: return 0x407; case 0xBF: return 0x457;
+    case 0xA5: return 0x490; case 0xB4: return 0x491; case 0xA1: return 0x40E; case 0xA2: return 0x45E;
+    case 0x96: return 0x2013; case 0x97: return 0x2014; case 0xB9: return 0x2116;
+    case 0xAB: return 0xAB; case 0xBB: return 0xBB; case 0xA0: return ' ';
+    }
+    return '?';
+}
+
+static void br_pct(char *out, int *o, unsigned c) {
     static const char hex[] = "0123456789ABCDEF";
-    s_copy(out, sz, "https://html.duckduckgo.com/html/?q=");
+    out[(*o)++] = '%'; out[(*o)++] = hex[(c >> 4) & 15]; out[(*o)++] = hex[c & 15];
+}
+
+static void search_url(char *out, int sz, const char *q) {
+    s_copy(out, sz, "https://lite.duckduckgo.com/lite/?q=");
     int o = s_len(out);
-    for (int i = 0; q[i] && o < sz - 4; i++) {
+    for (int i = 0; q[i] && o < sz - 10; i++) {
         unsigned char c = (unsigned char)q[i];
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
             c == '-' || c == '_' || c == '.' || c == '~') out[o++] = (char)c;
         else if (c == ' ') out[o++] = '+';
-        else { out[o++] = '%'; out[o++] = hex[c >> 4]; out[o++] = hex[c & 15]; }
+        else if (c < 0x80) br_pct(out, &o, c);
+        else {
+            unsigned cp = br_cp1251_to_cp(c);
+            if (cp < 0x80) br_pct(out, &o, cp);
+            else if (cp < 0x800) { br_pct(out, &o, 0xC0 | (cp >> 6)); br_pct(out, &o, 0x80 | (cp & 0x3F)); }
+            else { br_pct(out, &o, 0xE0 | (cp >> 12)); br_pct(out, &o, 0x80 | ((cp >> 6) & 0x3F)); br_pct(out, &o, 0x80 | (cp & 0x3F)); }
+        }
     }
     out[o] = 0;
 }
@@ -506,7 +586,7 @@ static void go_typed(br_t *b) {
     while (l > 0 && u[l - 1] == ' ') u[--l] = 0;
     if (!l) return;
     int has_scheme = 0;
-    for (int i = 0; u[i]; i++) { if (u[i] == ':') { has_scheme = 1; break; } if (u[i] == '/') break; }
+    for (int i = 0; u[i]; i++) { if (u[i] == ':') { has_scheme = 1; break; } if (u[i] == '/' || u[i] == ' ') break; }
     if (!has_scheme && w_find(u, " ") >= 0) {
         char s[768]; search_url(s, sizeof s, u);
         b->url_focus = 0;
@@ -517,7 +597,11 @@ static void go_typed(br_t *b) {
         !(ends_with_ci(u, ".html") || ends_with_ci(u, ".htm") || ends_with_ci(u, ".txt") || ends_with_ci(u, ".png") ||
           ends_with_ci(u, ".css") || ends_with_ci(u, ".js") || ends_with_ci(u, ".c") || ends_with_ci(u, ".h"))) {
         char t[768]; s_copy(t, sizeof t, "http://"); s_cat(t, sizeof t, u); s_copy(u, sizeof u, t);
-    } else if (!has_scheme && !has_prefix(u, "about")) {
+    } else if (!has_scheme && w_find(u, ".") < 0 && w_find(u, "/") < 0 && !has_prefix(u, "about")) {
+        char s[768]; search_url(s, sizeof s, u);          /* одне слово без крапки — теж пошук */
+        b->url_focus = 0;
+        br_navigate(b, s, 1);
+        return;
     }
     b->url_focus = 0;
     br_navigate(b, u, 1);
@@ -808,7 +892,7 @@ static void url_key(br_t *b, const gui_key_t *k) {
         if (b->url_cur > 0) { for (int i = b->url_cur - 1; i < b->url_len; i++) b->urlbuf[i] = b->urlbuf[i + 1]; b->url_cur--; b->url_len--; }
     } else if (c == GUI_KEY_DELETE) {
         if (b->url_cur < b->url_len) { for (int i = b->url_cur; i < b->url_len; i++) b->urlbuf[i] = b->urlbuf[i + 1]; b->url_len--; }
-    } else if (c >= 32 && c < 256 && !k->ctrl && b->url_len < 250) {
+    } else if (c >= 32 && c < 256 && !k->ctrl && b->url_len < 760) {
         for (int i = b->url_len; i >= b->url_cur; i--) b->urlbuf[i + 1] = b->urlbuf[i];
         b->urlbuf[b->url_cur++] = (char)c; b->url_len++;
     }
@@ -927,7 +1011,7 @@ static void br_tick(gui_window_t *win, void *ctx) {
         b->status[0] = 0;
         s_copy(b->status, sizeof b->status, "Received ");
         s_cat(b->status, sizeof b->status, nb);
-        s_cat(b->status, sizeof b->status, " bytes, parsing page...");
+        s_cat(b->status, sizeof b->status, " bytes, page built, laying out...");
         job.state = 4;
         inv(b);
         return;
@@ -936,17 +1020,17 @@ static void br_tick(gui_window_t *win, void *ctx) {
         char url[768], err[96];
         s_copy(url, sizeof url, job.url);
         s_copy(err, sizeof err, job.err);
-        char *jb = job.buf; int jn = job.n, jp = job.push;
-        job.buf = 0; job.owner = 0; job.state = 0;
+        char *jb = job.buf; int jn = job.n, jp = job.push; wpage *jpg = job.pg;
+        job.buf = 0; job.pg = 0; job.owner = 0; job.state = 0;
         b->loading = 0;
-        br_finish(b, url, jb, jn, err, jp);
+        br_finish(b, url, jb, jn, err, jp, jpg);
         return;
     }
     if (b->loading) {                               /* показуємо, що саме зараз робить мережа */
         static uint32_t last_key;
         uint32_t sec = (klog_uptime_ms() - job.t0) / 1000;
         const char *st = (&net_http_stage && net_http_stage) ? net_http_stage : "";
-        uint32_t key = sec * 16 + (uint32_t)(st[0] & 15) + (uint32_t)(st[1] & 15) * 3;
+        uint32_t key = sec * 16 + (uint32_t)(st[0] & 15) + (uint32_t)(st[1] & 15) * 3 + (uint32_t)(g_res_name[0] & 7) * 7 + (uint32_t)(g_res_name[1] & 7);
         if (key != last_key) {
             last_key = key;
             char num[12]; int k = 0; uint32_t v = sec;
@@ -959,7 +1043,7 @@ static void br_tick(gui_window_t *win, void *ctx) {
             s_cat(b->status, sizeof b->status, " ");
             s_cat(b->status, sizeof b->status, nb);
             s_cat(b->status, sizeof b->status, "s  ");
-            char host[60]; s_copy(host, sizeof host, job.url);
+            char host[60]; s_copy(host, sizeof host, g_res_name[0] ? g_res_name : job.url);
             s_cat(b->status, sizeof b->status, host);
             inv(b);
         }

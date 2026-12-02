@@ -19,6 +19,7 @@
 #include "../../kernel/headers/IDE_drive.h"
 #include "../../kernel/headers/mouse_cmd.h"
 #include "../../MerdenLanguage/merden.h"
+#include "../../kernel/headers/bga.h"
 #include "../../Python/mpy.h"
 #include "../setup/merden_cfg.h"
 #include "graphic/console.h"
@@ -28,6 +29,7 @@
 #include "../../kernel/headers/schluder.h"
 #include "../../kernel/headers/png.h"
 #include "../../kernel/headers/memory.h"
+#include "../../kernel/headers/usermode.h"
 #include "../../kernel/headers/i2c_dw.h"   /* i2c_now / i2c_cycles_per_ms: час для миготіння курсора */
 
 #define CHAR_WIDTH 8
@@ -848,6 +850,30 @@ static const char *logo_lines[] = {
 #define FETCH_LOGO_W   26
 #define FETCH_GAP      2
 
+/* Логотип-картинка для GUI-терміналу (kernel/images/wp/fetch_logo.png, вбудовується objcopy).
+ * У текстовому шелі (або якщо картинку не вдалось показати) лишається ASCII-лого. */
+extern const uint8_t _binary_fetch_logo_png_start[], _binary_fetch_logo_png_end[];
+extern int gui_terminal_put_image(const uint32_t *px, int w, int h, int wc, int hc);
+#define FETCH_IMG_COLS 22
+#define FETCH_IMG_ROWS 8
+
+static uint32_t *fetch_img_px;
+static uint32_t  fetch_img_w, fetch_img_h;
+static int       fetch_img_tried;
+
+static int fetch_img_load(void)
+{
+    if (!fetch_img_tried)
+    {
+        int err = 0;
+        fetch_img_tried = 1;
+        fetch_img_px = png_load(_binary_fetch_logo_png_start,
+                                (uint32_t)(_binary_fetch_logo_png_end - _binary_fetch_logo_png_start),
+                                &fetch_img_w, &fetch_img_h, &err);
+    }
+    return fetch_img_px != 0;
+}
+
 static int fetch_strlen(const char *s)
 {
     int n = 0;
@@ -1199,14 +1225,31 @@ void print_fetch(void)
 
     int info_rows = fetch_info_rows();
     int rows = (int)LOGO_LINES;
-    if (info_rows > rows)
-        rows = info_rows;
+    int use_img = 0;
+    char pad[FETCH_IMG_COLS + FETCH_GAP + 1];
 
     shell_print("\n");
 
+    /* GUI-термінал: картинка замість ASCII (текстовий шел поверне 0 — лишиться ASCII) */
+    if (fetch_img_load() &&
+        gui_terminal_put_image(fetch_img_px, (int)fetch_img_w, (int)fetch_img_h,
+                               FETCH_IMG_COLS, FETCH_IMG_ROWS))
+    {
+        use_img = 1;
+        rows = FETCH_IMG_ROWS;
+        for (int k = 0; k < FETCH_IMG_COLS + FETCH_GAP; k++) pad[k] = ' ';
+        pad[FETCH_IMG_COLS + FETCH_GAP] = '\0';
+    }
+
+    if (info_rows > rows)
+        rows = info_rows;
+
     for (int i = 0; i < rows; i++)
     {
-        fetch_print_logo_line(i < (int)LOGO_LINES ? logo_lines[i] : "");
+        if (use_img)
+            shell_print_color(pad, FETCH_WHITE);
+        else
+            fetch_print_logo_line(i < (int)LOGO_LINES ? logo_lines[i] : "");
 
         if (i < info_rows)
             fetch_print_info(i);
@@ -1575,6 +1618,11 @@ void shell_execute_command(char* command)
             asm("hlt");
         }
     }
+    else if ((strcmp(command, "display") == 0) || (strcmp(command, "display ") == 0))
+    {
+        shell_print((char *)bga_report());
+        shell_print("\n");
+    }
     else if ((strcmp(command, "tasks") == 0) || (strcmp(command, "tasks ") == 0))
     {
         cmd_tasks();
@@ -1620,6 +1668,20 @@ void shell_execute_command(char* command)
     {
         sound_stop();
         shell_print("Sound stopped.\n");
+    }
+    else if (strncmp(command, "exec ", 5) == 0)
+    {
+        int code = um_exec_cmdline(command + 5);
+        shell_print("process exited, code = ");
+        shell_print_int(code);
+        shell_print("\n");
+    }
+    else if (strcmp(command, "usertest") == 0 || strcmp(command, "usertest fault") == 0)
+    {
+        int code = um_run_test(strcmp(command, "usertest") == 0 ? 0 : 1);
+        shell_print("user process exited, code = ");
+        shell_print_int(code);
+        shell_print("\n");
     }
     else if (strcmp(command, "dmesg") == 0)
     { 

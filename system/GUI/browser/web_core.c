@@ -738,22 +738,22 @@ void web_resolve_url(const char *base, const char *rel, char *out, int sz) {
         return;
     }
 
-    char joined[300]; joined[0] = 0;
+    char joined[768]; joined[0] = 0;
     if (rel[0] == '/') {
         w_scopy(joined, sizeof joined, rel);
     } else {
         int l = w_len(path), k = l;
         while (k > 0 && path[k - 1] != '/') k--;
         int i = 0;
-        for (; i < k && i < 280; i++) joined[i] = path[i];
+        for (; i < k && i < 760; i++) joined[i] = path[i];
         joined[i] = 0;
         if (!has_auth && k == 0 && sl && !(path[0] == '/')) {  }
         w_scat(joined, sizeof joined, rel);
     }
-    char tail[80]; tail[0] = 0;
+    char tail[512]; tail[0] = 0;
     for (int i = 0; joined[i]; i++)
         if (joined[i] == '?' || joined[i] == '#') { w_scopy(tail, sizeof tail, joined + i); joined[i] = 0; break; }
-    char res[300]; int ro = 0;
+    char res[768]; int ro = 0;
     int abs = joined[0] == '/';
     int i = 0;
     if (abs) res[ro++] = '/';
@@ -767,8 +767,8 @@ void web_resolve_url(const char *base, const char *rel, char *out, int sz) {
             if (sd > 0) ro = segstart_stack[--sd];
         } else {
             if (sd < 40) segstart_stack[sd++] = ro;
-            for (int k = 0; k < sl2 && ro < 290; k++) res[ro++] = joined[s + k];
-            if (joined[i] == '/' && ro < 290) res[ro++] = '/';
+            for (int k = 0; k < sl2 && ro < 760; k++) res[ro++] = joined[s + k];
+            if (joined[i] == '/' && ro < 760) res[ro++] = '/';
         }
         if (joined[i] == '/') i++;
     }

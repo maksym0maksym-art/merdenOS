@@ -4,6 +4,7 @@
 #include "net.h"
 #include "../../../headers/net_tls.h"
 #include "../../../headers/klog.h"
+#include "../../../headers/schluder.h"
 
 /* поточний етап запиту — його показує браузер у рядку статусу */
 const char *volatile net_http_stage = "";
@@ -188,7 +189,7 @@ static int tcp_io_recv(void *ctx, uint8_t *buf, uint32_t max, uint32_t timeout_m
 
 static int send_request(tls_t *tls, int sock, const url_t *u)
 {
-    static char req[1024];
+    static char req[2048];
     req[0] = 0;
     scat(req, sizeof req, "GET ");
     scat(req, sizeof req, u->path);
@@ -200,8 +201,9 @@ static int send_request(tls_t *tls, int sock, const url_t *u)
         scat(req, sizeof req, ":");
         scat(req, sizeof req, p);
     }
-    scat(req, sizeof req, "\r\nUser-Agent: MerdenOS/1.0 (Merden Browser)\r\n"
-                          "Accept: text/html,text/css,*/*\r\n"
+    scat(req, sizeof req, "\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0 MerdenOS/1.0\r\n"
+                          "Accept: text/html,application/xhtml+xml,text/css,*/*;q=0.8\r\n"
+                          "Accept-Language: uk-UA,uk;q=0.9,en-US;q=0.7,en;q=0.5\r\n"
                           "Accept-Encoding: identity\r\n"
                           "Connection: close\r\n\r\n");
     return send_all(tls, sock, req);
@@ -209,7 +211,7 @@ static int send_request(tls_t *tls, int sock, const url_t *u)
 
 /* ---------- основна функція ---------- */
 
-int net_http_get(const char *url, char *buf, int cap)
+static int http_get_impl(const char *url, char *buf, int cap)
 {
     if (!buf || cap < 2) return -1;
     if (!net_ready())
@@ -219,6 +221,8 @@ int net_http_get(const char *url, char *buf, int cap)
     scopy(cur, sizeof cur, url);
 
     uint32_t deadline = klog_uptime_ms() + HTTP_TOTAL_MS;
+    int tls_retry = 0;                        /* перша TLS-помилка часто разова: пробуємо ще раз так само */
+    int downgraded = 0;                       /* https не вдався -> один раз пробуємо http:// того ж сайту */
 
     for (int hop = 0; hop <= HTTP_MAX_REDIRECTS; hop++) {
         static url_t u;
@@ -251,9 +255,23 @@ int net_http_get(const char *url, char *buf, int cap)
             if (trc != TLS_OK) {
                 tls_close(&tls);
                 net_tcp_close(sock);
+                if (!tls_retry) {
+                    tls_retry = 1;
+                    task_sleep_ms(200);
+                    hop--;                                  /* повтор не рахується як редірект */
+                    continue;
+                }
+                if (!downgraded && u.port == 443) {
+                    downgraded = 1;
+                    scopy(cur, sizeof cur, "http://");
+                    scat(cur, sizeof cur, u.host);
+                    scat(cur, sizeof cur, u.path);
+                    continue;
+                }
                 return error_page(buf, cap, "Secure connection failed", tls_strerror(trc, tls.alert));
             }
             tp = &tls;
+            tls_retry = 0;
         }
 #define HTTP_CLOSE() do { if (tp) tls_close(tp); net_tcp_close(sock); } while (0)
 
@@ -383,4 +401,17 @@ int net_http_get(const char *url, char *buf, int cap)
     }
 
     return error_page(buf, cap, "Too many redirects", "The address keeps sending you elsewhere.");
+}
+
+/* Усередині — статичні буфери (cur, u, tls, req), тож паралельні виклики псують один одного: пускаємо по одному. */
+static volatile int http_lock;
+
+int net_http_get(const char *url, char *buf, int cap)
+{
+    uint32_t t0 = klog_uptime_ms();
+    while (http_lock && (int32_t)(klog_uptime_ms() - t0) < 40000) task_sleep_ms(20);
+    http_lock = 1;
+    int r = http_get_impl(url, buf, cap);
+    http_lock = 0;
+    return r;
 }

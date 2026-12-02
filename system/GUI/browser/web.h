@@ -201,7 +201,7 @@ typedef struct wpage {
     warena     doc, js, lay;
     wnode     *root, *html, *head, *body;
     char      *title;
-    char       url[256];
+    char       url[768];
     wrule     *rules, *rules_tail;
     wrule     *ua_rules, *ua_tail;
     int        nrules;
@@ -217,7 +217,7 @@ typedef struct wpage {
     webhost_t *host;
     struct jsrt *rt;
 
-    char       nav_url[256];
+    char       nav_url[768];
     int        nav_pending;
     char       hash[64];
     int        scroll_to;

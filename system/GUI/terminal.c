@@ -2,11 +2,11 @@
 #include "gui.h"
 #include "../shell/shell.h"
 #include "../shell/graphic/console.h"
-#include "../setup/merden_cfg.h"            /* g_cfg.prompt / g_cfg.user / g_cfg.host */
 #include "../../kernel/headers/usbfs.h"
 #include "../../kernel/headers/schluder.h"
 #include "../../standarts_lib/charset.h"
-#include "clipboard.h"
+#include "../setup/merden_cfg.h"
+#include "theme.h"
 
 #define TERM_MAX       3
 #define TERM_COLS_MAX  240
@@ -14,16 +14,11 @@
 #define INPUT_MAX      200
 #define HIST_N         16
 
-#define C_BG      0x101418
-#define C_FG      0xE8E8E8
-#define C_PROMPT  0x5AA9FF
-#define C_CURSOR  0xE8E8E8
-#define C_SEL     0xFFFFFF   /* фон виділення — білий */
-#define C_SELTXT  0x101418   /* колір тексту всередині виділення (темний) */
-
-/* кольори для не-Kali промптів (як у shell.c) */
-#define C_NAME    0x55FF55
-#define C_DIR     0x5555FF
+/* Палітра терміналу береться з активної теми (theme.c) */
+#define C_BG      (g_theme->term_bg)
+#define C_FG      (g_theme->term_fg)
+#define C_PROMPT  (g_theme->term_prompt)
+#define C_CURSOR  (g_theme->term_prompt)
 
 #define MK(ch, color) (((uint32_t)(uint8_t)(ch) << 24) | ((uint32_t)(color) & 0xFFFFFF))
 
@@ -43,18 +38,37 @@
 #define CELL_W GUI_CHAR_W
 #define CELL_H (GUI_CHAR_H + LINE_GAP)
 
-/* ---------------------------------------------------------------- */
-/*  Динамічний префікс промпта (те, що стоїть перед вводом)          */
-/*  Будується build_prompt() за g_cfg.prompt                         */
-/* ---------------------------------------------------------------- */
-#define PFX_MAX 160
-static char     pfx[PFX_MAX];
-static uint32_t pfx_col[PFX_MAX];
-static int      pfx_n;
+/* Друга рядок промпта:  └─>> <ввід>   — 5 клітинок */
+#define PFX_LEN 5
+static const char prompt_prefix[PFX_LEN] = { SP_BOX_BL, SP_BOX_H, '>', '>', ' ' };
+
+/* Промт береться з g_cfg (user/host/prompt), так само як у текстовому шелі (shell_prompt). */
+#define PFX_MAX   160
+#define C_P_GREEN (g_theme->term_user)   /* user@host */
+#define C_P_BLUE  (g_theme->term_dir)    /* директорія */
+
+/* Картинка, вбудована у вивід терміналу (напр. логотип у fastfetch).
+ * row — абсолютний номер рядка верхнього лівого кута; займає wc x hc клітинок. */
+#define TERM_IMGS 4
+typedef struct {
+    int used;
+    int row, col, wc, hc;
+    int w, h;
+    const uint32_t *px;              /* 0xAARRGGBB, не належить терміналу */
+} term_img_t;
+
+#define SEL_BG 0xFFFFFF              /* фон виділеного тексту — білий */
+#define SEL_FG 0x000000              /* колір тексту на білому виділенні */
 
 typedef struct {
     int used;
     gui_window_t *win;
+
+    term_img_t img[TERM_IMGS];
+
+    int sel_on;                      /* є непорожнє виділення */
+    int sel_drag;                    /* ЛКМ затиснута */
+    int sax, say, sbx, sby;          /* початок (anchor) і кінець: колонка, абсолютний рядок */
 
     uint32_t cells[TERM_LINES][TERM_COLS_MAX];
     int cur;                         /* абсолютний номер поточного рядка */
@@ -73,9 +87,6 @@ typedef struct {
     int  reading;                    /* 1 — іде введення для Merden (in.text / in.number) */
     int  busy;                       /* 1 — у цьому вікні зараз виконується команда/програма */
     int  read_done;                  /* Enter натиснуто */
-
-    int  sel_on, sel_drag;           /* є виділення / зараз тягнемо мишкою */
-    int  a_line, a_col, b_line, b_col;   /* якір і поточний кінець (абсолютні рядки) */
 } term_t;
 
 static term_t terms[TERM_MAX];
@@ -106,73 +117,6 @@ static void t_dir(char *out, int n) {
     while (len > 0 && out[len - 1] == ' ') len--;
     out[len] = 0;
     if (len == 0 && n > 1) { out[0] = '/'; out[1] = 0; }
-}
-
-/* ---------------------------------------------------------------- */
-/*  Побудова промпта за g_cfg.prompt                                 */
-/* ---------------------------------------------------------------- */
-static void pfx_add(const char *s, uint32_t c) {
-    while (*s && pfx_n < PFX_MAX - 1) {
-        pfx[pfx_n] = *s++;
-        pfx_col[pfx_n++] = c;
-    }
-}
-
-static void pfx_addc(char ch, uint32_t c) {
-    if (pfx_n < PFX_MAX - 1) {
-        pfx[pfx_n] = ch;
-        pfx_col[pfx_n++] = c;
-    }
-}
-
-/* 1 — стиль із двох рядків (Kali): окремий заголовок в історії + "└─>> " перед вводом */
-static int prompt_has_header(void) {
-    switch (g_cfg.prompt) {
-    case PROMPT_CLASSIC:
-    case PROMPT_MINIMAL:
-    case PROMPT_BRACKET:
-        return 0;
-    default:
-        return 1;
-    }
-}
-
-static void build_prompt(void) {
-    char dir[64];
-    t_dir(dir, sizeof dir);
-    pfx_n = 0;
-
-    switch (g_cfg.prompt) {
-    default:
-    case PROMPT_KALI:
-        pfx_addc(SP_BOX_BL, C_PROMPT);
-        pfx_addc(SP_BOX_H,  C_PROMPT);
-        pfx_addc('>',       C_PROMPT);
-        pfx_addc('>',       C_PROMPT);
-        pfx_addc(' ',       C_PROMPT);
-        break;
-    case PROMPT_CLASSIC:
-        pfx_add(g_cfg.user, C_NAME);
-        pfx_add("@", C_FG);
-        pfx_add(g_cfg.host, C_NAME);
-        pfx_add(":", C_FG);
-        pfx_add(dir, C_DIR);
-        pfx_add("$ ", C_FG);
-        break;
-    case PROMPT_MINIMAL:
-        pfx_add(g_cfg.user, C_NAME);
-        pfx_add(" > ", C_FG);
-        break;
-    case PROMPT_BRACKET:
-        pfx_add("[", C_FG);
-        pfx_add(g_cfg.user, C_NAME);
-        pfx_add("@", C_FG);
-        pfx_add(g_cfg.host, C_NAME);
-        pfx_add(" ", C_FG);
-        pfx_add(dir, C_DIR);
-        pfx_add("]$ ", C_FG);
-        break;
-    }
 }
 
 /* ---------------------------------------------------------------- */
@@ -268,10 +212,11 @@ static void clear_line(term_t *t, int abs) {
 
 static void term_clear(term_t *t) {
     for (int i = 0; i < TERM_LINES; i++) clear_line(t, i);
+    for (int i = 0; i < TERM_IMGS; i++) t->img[i].used = 0;
+    t->sel_on = t->sel_drag = 0;
     t->cur = 0;
     t->col = 0;
     t->scroll = 0;
-    t->sel_on = t->sel_drag = 0;
 }
 
 static void term_newline(term_t *t) {
@@ -299,12 +244,56 @@ static void term_puts(term_t *t, const char *s, uint32_t color) {
     while (*s) term_put(t, *s++, color);
 }
 
-/* Перший рядок промпта (в історії) для стилю Kali:  ┌──{user🌹host}-{usb1:/}
- * Для решти стилів заголовка немає — увесь промпт це префікс перед вводом. */
-static void term_header(term_t *t) {
-    if (!prompt_has_header()) return;
+static int pfx_add(char *ch, uint32_t *co, int n, const char *s, uint32_t col) {
+    while (*s && n < PFX_MAX) { ch[n] = *s++; co[n] = col; n++; }
+    return n;
+}
 
+/* Kali — єдиний стиль із двома рядками; усі інші (і невідомі значення) — відповідно до shell_prompt() */
+static int prompt_is_kali(void) {
+    return g_cfg.prompt == PROMPT_KALI || g_cfg.prompt < 0 || g_cfg.prompt >= PROMPT_COUNT;
+}
+
+/* Частина промпта, що стоїть прямо перед вводом: символи й кольори. Повертає довжину. */
+static int pfx_build(char *ch, uint32_t *co) {
     char dir[64];
+    int n = 0;
+    t_dir(dir, sizeof dir);
+
+    if (prompt_is_kali()) {
+        for (int i = 0; i < PFX_LEN; i++) { ch[n] = prompt_prefix[i]; co[n] = C_PROMPT; n++; }
+        return n;
+    }
+    switch (g_cfg.prompt) {
+    case PROMPT_CLASSIC:                       /* user@host:dir$  */
+        n = pfx_add(ch, co, n, g_cfg.user, C_P_GREEN);
+        n = pfx_add(ch, co, n, "@", C_FG);
+        n = pfx_add(ch, co, n, g_cfg.host, C_P_GREEN);
+        n = pfx_add(ch, co, n, ":", C_FG);
+        n = pfx_add(ch, co, n, dir, C_P_BLUE);
+        n = pfx_add(ch, co, n, "$ ", C_FG);
+        break;
+    case PROMPT_MINIMAL:                       /* user >  */
+        n = pfx_add(ch, co, n, g_cfg.user, C_P_GREEN);
+        n = pfx_add(ch, co, n, " > ", C_FG);
+        break;
+    case PROMPT_BRACKET:                       /* [user@host dir]$  */
+        n = pfx_add(ch, co, n, "[", C_FG);
+        n = pfx_add(ch, co, n, g_cfg.user, C_P_GREEN);
+        n = pfx_add(ch, co, n, "@", C_FG);
+        n = pfx_add(ch, co, n, g_cfg.host, C_P_GREEN);
+        n = pfx_add(ch, co, n, " ", C_FG);
+        n = pfx_add(ch, co, n, dir, C_P_BLUE);
+        n = pfx_add(ch, co, n, "]$ ", C_FG);
+        break;
+    }
+    return n;
+}
+
+/* Перший рядок промпта (в історії):  ┌──{user🌹host}-{usb1:/}   — лише для стилю Kali */
+static void term_header(term_t *t) {
+    char dir[64];
+    if (!prompt_is_kali()) return;             /* інші стилі — один рядок, шапки нема */
     t_dir(dir, sizeof dir);
 
     term_put(t, SP_BOX_TL, C_PROMPT);
@@ -321,10 +310,11 @@ static void term_header(term_t *t) {
     term_newline(t);
 }
 
-/* Префікс перед вводом (для відлуння введеної команди в історії) */
+/* Рядок вводу промпта (для відлуння введеної команди в історії) */
 static void term_prefix(term_t *t) {
-    build_prompt();
-    for (int i = 0; i < pfx_n; i++) term_put(t, pfx[i], pfx_col[i]);
+    char ch[PFX_MAX]; uint32_t co[PFX_MAX];
+    int n = pfx_build(ch, co);
+    for (int i = 0; i < n; i++) term_put(t, ch[i], co[i]);
 }
 
 /* Сюди шел "друкує": console_puts_color() / console_putc() перенаправлені в це */
@@ -348,125 +338,22 @@ static void inv_input_row(term_t *t) {
     gui_invalidate_rect(x, y + TPAD_Y + (t->cur - top) * CELL_H, cw, CELL_H);
 }
 
-/* ---------------------------------------------------------------- */
-/*  Виділення і буфер обміну                                         */
-/* ---------------------------------------------------------------- */
-static int view_top(term_t *t) {
-    int top = (t->cur - t->scroll) - (t->rows - 1);
-    return top < 0 ? 0 : top;
-}
-
-/* піксель (відносно клієнта) -> абсолютний рядок і колонка */
-static void pos_from_xy(term_t *t, int x, int y, int *line, int *col) {
-    int r = y < TPAD_Y ? 0 : (y - TPAD_Y) / CELL_H;
-    if (r >= t->rows) r = t->rows - 1;
-    int c = x < TPAD_X ? 0 : (x - TPAD_X) / CELL_W;
-    if (c >= t->cols) c = t->cols - 1;
-    if (c < 0) c = 0;
-
-    int l = view_top(t) + r;
-    int top_line = t->reading ? t->cur - 1 : t->cur;       /* рядок вводу теж можна виділяти */
-    int oldest = t->cur - TERM_LINES + 1;
-    if (oldest < 0) oldest = 0;
-    if (l > top_line) l = top_line;
-    if (l < oldest) l = oldest;
-    *line = l; *col = c;
-}
-
-static void sel_norm(term_t *t, int *l1, int *c1, int *l2, int *c2) {
-    int al = t->a_line, ac = t->a_col, bl = t->b_line, bc = t->b_col;
-    if (al > bl || (al == bl && ac > bc)) {
-        int tl = al, tc = ac; al = bl; ac = bc; bl = tl; bc = tc;
-    }
-    *l1 = al; *c1 = ac; *l2 = bl; *c2 = bc;
-}
-
-static int in_sel(int l, int c, int l1, int c1, int l2, int c2) {
-    if (l < l1 || l > l2) return 0;
-    if (l == l1 && c < c1) return 0;
-    if (l == l2 && c > c2) return 0;
-    return 1;
-}
-
-/* символ клітинки для копіювання; 0 — пропустити */
-static char row_char(term_t *t, int l, int c) {
-    if (l == t->cur && !t->reading) {
-        int i = c - pfx_n;
-        if (i < 0) return 0;                          /* сам префікс промпта не копіюємо */
-        return i < t->len ? t->line[i] : ' ';
-    }
-    char ch = (char)(line_ptr(t, l)[c] >> 24);
-    if (ch == SP_ROSE_L || ch == SP_ROSE_R) return 0;
-    if (ch == SP_BOX_TL || ch == SP_BOX_BL) return '+';
-    if (ch == SP_BOX_H) return '-';
-    return ch;
-}
-
-static void term_copy(term_t *t) {
-    if (!t->sel_on) return;
-    build_prompt();
-    int l1, c1, l2, c2;
-    sel_norm(t, &l1, &c1, &l2, &c2);
-    int oldest = t->cur - TERM_LINES + 1;
-    if (oldest < 0) oldest = 0;
-    if (l1 < oldest) { l1 = oldest; c1 = 0; }
-
-    static char buf[CLIP_MAX];
-    int n = 0;
-    for (int l = l1; l <= l2 && n < CLIP_MAX - 2; l++) {
-        int from = (l == l1) ? c1 : 0;
-        int last = (l == l2) ? c2 : TERM_COLS_MAX - 1;
-        while (last >= from && (row_char(t, l, last) == ' ' || row_char(t, l, last) == 0)) last--;
-        for (int c = from; c <= last && n < CLIP_MAX - 2; c++) {
-            char ch = row_char(t, l, c);
-            if (ch) buf[n++] = ch;
-        }
-        if (l < l2) buf[n++] = '\n';
-    }
-    clip_set(buf, n);
-}
-
-static void term_paste(term_t *t) {
-    int n;
-    const char *s = clip_get(&n);
-    for (int i = 0; i < n && t->len < INPUT_MAX; i++) {
-        unsigned char ch = (unsigned char)s[i];
-        if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';   /* багаторядкове -> один рядок */
-        if (!cs_printable(ch)) continue;
-        for (int j = t->len; j > t->pos; j--) t->line[j] = t->line[j - 1];
-        t->line[t->pos++] = (char)ch;
-        t->len++;
-    }
-    t->line[t->len] = 0;
-    t->hpos = -1;
-    t->scroll = 0;
-    t->sel_on = 0;
-    inv_client(t);
-}
-
 static void draw_input(term_t *t, int x, int y, int cols) {
-    int plen = pfx_n;
+    char pch[PFX_MAX]; uint32_t pco[PFX_MAX];
+    int plen = pfx_build(pch, pco);
     int total = plen + t->len;
     int ci = plen + t->pos;
     int start = ci + 1 > cols ? ci + 1 - cols : 0;
 
-    int s1 = 0, sc1 = 0, s2 = 0, sc2 = 0;
-    if (t->sel_on) sel_norm(t, &s1, &sc1, &s2, &sc2);
-
     for (int i = start; i < total && i < start + cols; i++) {
-        char ch = i < plen ? pfx[i] : t->line[i - plen];
-        uint32_t col = i < plen ? pfx_col[i] : C_FG;
-        if (t->sel_on && in_sel(t->cur, i, s1, sc1, s2, sc2)) {
-            gui_draw_rect(x + (i - start) * CELL_W, y, CELL_W, CELL_H, C_SEL);
-            col = C_SELTXT;
-        }
-        draw_cell(x + (i - start) * CELL_W, y, ch, col);
+        char ch = i < plen ? pch[i] : t->line[i - plen];
+        draw_cell(x + (i - start) * CELL_W, y, ch, i < plen ? pco[i] : C_FG);
     }
 
     int cx = x + (ci - start) * CELL_W;
     gui_draw_rect(cx, y, CELL_W, CELL_H, C_CURSOR);
     if (ci < total) {
-        char ch = ci < plen ? pfx[ci] : t->line[ci - plen];
+        char ch = ci < plen ? pch[ci] : t->line[ci - plen];
         draw_cell(cx, y, ch, C_BG);
     }
 }
@@ -488,11 +375,200 @@ static void draw_reading(term_t *t, int x, int y, int cols) {
     if (t->pos < t->len) draw_cell(cx, y, t->line[t->pos], C_BG);
 }
 
+/* ---------------------------------------------------------------- */
+/*  Виділення мишею, копіювання (Ctrl+Shift+C), вставка (Ctrl+Shift+V) */
+/* ---------------------------------------------------------------- */
+/* Власний буфер обміну терміналу (без залежності від clipboard.c) */
+#define CLIP_MAX 8192
+static char term_clip_buf[CLIP_MAX];
+static int  term_clip_len;
+
+static void term_clip_set(const char *s, int n) {
+    if (n > CLIP_MAX - 1) n = CLIP_MAX - 1;
+    for (int i = 0; i < n; i++) term_clip_buf[i] = s[i];
+    term_clip_buf[n] = 0;
+    term_clip_len = n;
+}
+
+static const char *term_clip_get(int *n) { *n = term_clip_len; return term_clip_buf; }
+
+static int term_top(const term_t *t) {              /* абсолютний номер верхнього видимого рядка */
+    int top = (t->cur - t->scroll) - (t->rows - 1);
+    return top < 0 ? 0 : top;
+}
+
+static int term_oldest(const term_t *t) {
+    int o = t->cur - TERM_LINES + 1;
+    return o < 0 ? 0 : o;
+}
+
+/* піксельні координати клієнтської області -> (абсолютний рядок, колонка) */
+static void sel_point(const term_t *t, int x, int y, int *row, int *col) {
+    int cols = t->cols < 1 ? 1 : t->cols;
+    int c = x < TPAD_X ? 0 : (x - TPAD_X) / CELL_W;
+    int r = y < TPAD_Y ? 0 : (y - TPAD_Y) / CELL_H;
+    if (c >= cols) c = cols - 1;
+    if (r >= t->rows) r = t->rows - 1;
+    int a = term_top(t) + r;
+    int lo = term_oldest(t), hi = t->cur - 1;       /* рядок вводу не виділяємо */
+    if (a > hi) { a = hi; c = cols - 1; }
+    if (a < lo) a = lo;
+    *row = a; *col = c;
+}
+
+static int sel_has(const term_t *t, int a, int c) {
+    if (!t->sel_on) return 0;
+    int r0 = t->say, c0 = t->sax, r1 = t->sby, c1 = t->sbx;
+    if (r1 < r0 || (r1 == r0 && c1 < c0)) {
+        int tr = r0, tc = c0; r0 = r1; c0 = c1; r1 = tr; c1 = tc;
+    }
+    if (a < r0 || a > r1) return 0;
+    if (a == r0 && c < c0) return 0;
+    if (a == r1 && c > c1) return 0;
+    return 1;
+}
+
+/* Копіює виділений текст у буфер обміну (хвостові пробіли рядків обрізаються) */
+static void term_sel_copy(term_t *t) {
+    if (!t->sel_on) return;
+    int r0 = t->say, c0 = t->sax, r1 = t->sby, c1 = t->sbx;
+    if (r1 < r0 || (r1 == r0 && c1 < c0)) {
+        int tr = r0, tc = c0; r0 = r1; c0 = c1; r1 = tr; c1 = tc;
+    }
+    int lo = term_oldest(t);
+    if (r0 < lo) { r0 = lo; c0 = 0; }
+    int cols = t->cols < 1 ? 1 : (t->cols > TERM_COLS_MAX ? TERM_COLS_MAX : t->cols);
+
+    static char buf[CLIP_MAX];
+    int n = 0;
+    for (int row = r0; row <= r1 && row < t->cur; row++) {
+        const uint32_t *ln = line_ptr(t, row);
+        int a = (row == r0) ? c0 : 0;
+        int b = (row == r1) ? c1 : cols - 1;
+        if (b >= cols) b = cols - 1;
+        int start = n;
+        for (int c = a; c <= b && n < CLIP_MAX - 2; c++) {
+            unsigned char ch = (unsigned char)(ln[c] >> 24);
+            if (ch == SP_ROSE_L || ch == SP_ROSE_R) continue;
+            if (ch == SP_BOX_H) ch = '-';
+            else if (ch == SP_BOX_TL || ch == SP_BOX_BL) ch = '+';
+            else if (!cs_printable(ch)) ch = ' ';
+            buf[n++] = (char)ch;
+        }
+        while (n > start && buf[n - 1] == ' ') n--;
+        if (row < r1 && n < CLIP_MAX - 2) buf[n++] = '\n';
+    }
+    term_clip_set(buf, n);
+}
+
+static void term_paste(term_t *t) {
+    int n;
+    const char *s = term_clip_get(&n);
+    int ins = 0;
+    for (int i = 0; i < n && t->len < INPUT_MAX; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if (ch == '\r') continue;
+        if (ch == '\n' || ch == '\t') ch = ' ';
+        if (!cs_printable(ch)) continue;
+        for (int j = t->len; j > t->pos; j--) t->line[j] = t->line[j - 1];
+        t->line[t->pos++] = (char)ch;
+        t->len++;
+        t->line[t->len] = 0;
+        ins = 1;
+    }
+    t->sel_on = 0;
+    if (ins) { t->scroll = 0; t->hpos = -1; }
+    gui_window_invalidate_client(t->win);
+}
+
+static void term_click(gui_window_t *w, int x, int y, void *ctx) {
+    (void)w;
+    term_t *t = (term_t *)ctx;
+    int had = t->sel_on;
+    t->sel_on = 0;
+    t->sel_drag = 0;
+    if (t->cur > 0) {
+        sel_point(t, x, y, &t->say, &t->sax);
+        t->sby = t->say; t->sbx = t->sax;
+        t->sel_drag = 1;
+    }
+    if (had) gui_window_invalidate_client(t->win);
+}
+
+static void term_drag(gui_window_t *w, int x, int y, void *ctx) {
+    (void)w;
+    term_t *t = (term_t *)ctx;
+    if (!t->sel_drag) return;
+
+    int max = t->cur < TERM_LINES - t->rows ? t->cur : TERM_LINES - t->rows;
+    if (y < TPAD_Y && t->scroll < max) t->scroll++;                          /* тягнемо вище — гортаємо назад */
+    else if (y > TPAD_Y + t->rows * CELL_H && t->scroll > 0) t->scroll--;    /* нижче — вперед */
+
+    int r, c;
+    sel_point(t, x, y, &r, &c);
+    int on = !(r == t->say && c == t->sax);
+    if (r != t->sby || c != t->sbx || on != t->sel_on) {
+        t->sby = r; t->sbx = c; t->sel_on = on;
+        gui_window_invalidate_client(t->win);
+    }
+}
+
+static void term_release(gui_window_t *w, int x, int y, void *ctx) {
+    (void)w; (void)x; (void)y;
+    term_t *t = (term_t *)ctx;
+    if (!t->sel_drag) return;
+    t->sel_drag = 0;
+    if (t->sel_on) term_sel_copy(t);      /* як copyOnSelect у Windows Terminal */
+}
+
+/* ---------------------------------------------------------------- */
+/*  Картинки у виводі                                                */
+/* ---------------------------------------------------------------- */
+/* Викликається з команди (напр. fastfetch), яку виконує це вікно: ставить картинку
+ * в поточну позицію виводу й НЕ рухає курсор — викликач сам друкує wc пробілів
+ * (або текст з відступом) і hc рядків. Повертає 0, якщо картинку показати не можна
+ * (текстовий шел, вузьке вікно) — тоді викликач малює ASCII-варіант. */
+int gui_terminal_put_image(const uint32_t *px, int w, int h, int wc, int hc) {
+    term_t *t = sink_term;
+    if (!t || !px || w <= 0 || h <= 0 || wc <= 0 || hc <= 0 || h < hc) return 0;
+    if (t->col + wc > t->cols) return 0;
+
+    int oldest = term_oldest(t), slot = -1, minrow = 0x7FFFFFFF, minslot = 0;
+    for (int i = 0; i < TERM_IMGS; i++) {
+        term_img_t *m = &t->img[i];
+        if (m->used && m->row + m->hc <= oldest) m->used = 0;     /* уже пропала з історії */
+        if (!m->used) { if (slot < 0) slot = i; }
+        else if (m->row < minrow) { minrow = m->row; minslot = i; }
+    }
+    if (slot < 0) slot = minslot;
+
+    term_img_t *m = &t->img[slot];
+    m->used = 1; m->row = t->cur; m->col = t->col;
+    m->wc = wc; m->hc = hc; m->w = w; m->h = h; m->px = px;
+    return 1;
+}
+
+/* Малює картинки смугами по одному рядку клітинок — так вона не вилізає за межі
+ * вікна, коли частково прогорнута. */
+static void draw_images(term_t *t, int x, int y, int cols, int rows, int top) {
+    for (int i = 0; i < TERM_IMGS; i++) {
+        term_img_t *m = &t->img[i];
+        if (!m->used || m->col + m->wc > cols) continue;
+        for (int k = 0; k < m->hc; k++) {
+            int abs = m->row + k;
+            if (abs < top || abs >= top + rows || abs >= t->cur) continue;   /* поза видимою ділянкою */
+            int sy0 = k * m->h / m->hc, sy1 = (k + 1) * m->h / m->hc;
+            if (sy1 <= sy0) continue;
+            gui_draw_image(x + m->col * CELL_W, y + (abs - top) * CELL_H,
+                           m->wc * CELL_W, CELL_H,
+                           m->px + (uint32_t)sy0 * (uint32_t)m->w, m->w, sy1 - sy0);
+        }
+    }
+}
+
 static void term_paint(gui_window_t *w, int x, int y, int cw, int ch, void *ctx) {
     (void)w;
     term_t *t = (term_t *)ctx;
-
-    build_prompt();                                  /* директорія/стиль могли змінитись */
 
     gui_draw_rect(x, y, cw, ch, C_BG);              /* фон на всю клієнтську область */
     x += TPAD_X; y += TPAD_Y; cw -= 2 * TPAD_X; ch -= 2 * TPAD_Y;   /* відступи від рамки */
@@ -514,9 +590,6 @@ static void term_paint(gui_window_t *w, int x, int y, int cw, int ch, void *ctx)
     int oldest = t->cur - TERM_LINES + 1;
     if (oldest < 0) oldest = 0;
 
-    int s1 = 0, sc1 = 0, s2 = 0, sc2 = 0;
-    if (t->sel_on) sel_norm(t, &s1, &sc1, &s2, &sc2);
-
     for (int r = 0; r < rows; r++) {
         int ry = y + r * CELL_H;
         if (ry + CELL_H <= cy || ry >= cy + chei) continue;      /* поза ділянкою, що перемальовується */
@@ -531,15 +604,17 @@ static void term_paint(gui_window_t *w, int x, int y, int cw, int ch, void *ctx)
 
         const uint32_t *ln = line_ptr(t, abs);
         for (int c = 0; c < cols; c++) {
-            uint32_t col = ln[c] & 0xFFFFFF;
-            if (t->sel_on && in_sel(abs, c, s1, sc1, s2, sc2)) {
-                gui_draw_rect(x + c * CELL_W, ry, CELL_W, CELL_H, C_SEL);
-                col = C_SELTXT;
-            }
             char chr = (char)(ln[c] >> 24);
+            uint32_t col = ln[c] & 0xFFFFFF;
+            if (sel_has(t, abs, c)) {
+                gui_draw_rect(x + c * CELL_W, ry, CELL_W, CELL_H, SEL_BG);
+                col = SEL_FG;                 /* темний текст на білому фоні */
+            }
             draw_cell(x + c * CELL_W, ry, chr, col);
         }
     }
+
+    draw_images(t, x, y, cols, rows, top);
 }
 
 /* ---------------------------------------------------------------- */
@@ -622,7 +697,7 @@ static void term_enter(term_t *t) {
     for (; n < t->len; n++) cmd[n] = t->line[n];
     cmd[n] = 0;
 
-    /* вводимий рядок лишається в історії виводу (промпт — з поточною директорією до виконання) */
+    /* вводимий рядок лишається в історії виводу */
     term_prefix(t);
     term_puts(t, cmd, C_FG);
     term_newline(t);
@@ -636,7 +711,7 @@ static void term_enter(term_t *t) {
     if (!t->used) return;                 /* команда exit закрила вікно */
 
     if (t->col > 0) term_newline(t);      /* промпт завжди з нового рядка */
-    term_header(t);                       /* тільки Kali: ┌──{user🌹host}-{dir}; решту малює draw_input */
+    term_header(t);                       /* шапка промпта (лише Kali); рядок вводу малює draw_input */
     t->scroll = 0;
     inv_client(t);
 }
@@ -646,19 +721,25 @@ static void term_key(gui_window_t *w, const gui_key_t *k, void *ctx) {
     term_t *t = (term_t *)ctx;
     int code = k->code;
 
+    /* Ctrl+Shift+C — копіювати виділене (працює завжди) */
+    if (k->ctrl && k->shift && (code == 'c' || code == 'C')) {
+        term_sel_copy(t);
+        return;
+    }
+
     /* поки програма працює: усі клавіші ігноруються, крім Ctrl+C (зупинка) */
     if (t->busy && !t->reading) {
         if (k->ctrl && (code == 'c' || code == 'C')) mpy_break_flag = 1;
         return;
     }
-    if (k->ctrl && (code == 'v' || code == 'V')) { term_paste(t); return; }
-    if (k->ctrl && (code == 'c' || code == 'C') && (t->sel_on || k->shift)) {
-        if (t->sel_on) { term_copy(t); t->sel_on = 0; inv_client(t); }
-        return;                       /* Ctrl+Shift+C без виділення нічого не робить */
-    }
-
     if (t->reading && k->ctrl && (code == 'c' || code == 'C')) {   /* Ctrl+C на запиті введення */
         mpy_break_flag = 1; t->read_done = 1;
+        return;
+    }
+
+    /* Ctrl+Shift+V — вставити в рядок вводу */
+    if (k->ctrl && k->shift && (code == 'v' || code == 'V')) {
+        term_paste(t);
         return;
     }
 
@@ -693,8 +774,12 @@ static void term_key(gui_window_t *w, const gui_key_t *k, void *ctx) {
         return;
     }
 
-    int had_sel = t->sel_on;             /* набір тексту знімає виділення */
-    t->sel_on = 0;
+    if (t->sel_on) {                      /* будь-яка клавіша знімає виділення */
+        t->sel_on = 0;
+        t->sel_drag = 0;
+        inv_client(t);
+    }
+
     int was_scrolled = t->scroll != 0;
     if (was_scrolled) t->scroll = 0;
 
@@ -740,7 +825,7 @@ static void term_key(gui_window_t *w, const gui_key_t *k, void *ctx) {
         }
     }
 
-    if (was_scrolled || had_sel) inv_client(t);
+    if (was_scrolled) inv_client(t);
     else if (edited)  inv_input_row(t);
 }
 
@@ -768,49 +853,15 @@ static void term_close(gui_window_t *w, void *ctx) {
     t->win = 0;
 }
 
-static void term_click(gui_window_t *w, int x, int y, void *ctx) {
-    (void)w;
-    term_t *t = (term_t *)ctx;
-    if (t->sel_on) { t->sel_on = 0; inv_client(t); }
-    int l, c;
-    pos_from_xy(t, x, y, &l, &c);
-    t->a_line = t->b_line = l;
-    t->a_col  = t->b_col  = c;
-    t->sel_drag = 1;
-}
-
-static void term_drag(gui_window_t *w, int x, int y, void *ctx) {
-    (void)w;
-    term_t *t = (term_t *)ctx;
-    if (!t->sel_drag) return;
-
-    /* вихід за край вікна гортає буфер */
-    int max = t->cur < TERM_LINES - t->rows ? t->cur : TERM_LINES - t->rows;
-    if (y < TPAD_Y && t->scroll < max) t->scroll++;
-    else if (y > TPAD_Y + t->rows * CELL_H && t->scroll > 0) t->scroll--;
-
-    int l, c;
-    pos_from_xy(t, x, y, &l, &c);
-    if (l == t->b_line && c == t->b_col && t->sel_on) return;
-    t->b_line = l; t->b_col = c;
-    if (l != t->a_line || c != t->a_col) t->sel_on = 1;      /* просто клік виділення не створює */
-    inv_client(t);
-}
-
-static void term_release(gui_window_t *w, int x, int y, void *ctx) {
-    (void)w; (void)x; (void)y;
-    ((term_t *)ctx)->sel_drag = 0;
-}
-
 static const gui_ops_t term_ops = {
     .paint  = term_paint,
     .resize = term_resize,
     .key    = term_key,
     .wheel  = term_wheel,
-    .close  = term_close,
-    .click   = term_click,
-    .drag    = term_drag,
+    .click  = term_click,
+    .drag   = term_drag,
     .release = term_release,
+    .close  = term_close,
 };
 
 /* ---------------------------------------------------------------- */
@@ -894,11 +945,32 @@ gui_window_t *gui_terminal_open(void) {
     console_set_sink(0);
     sink_term = 0;
     if (t->col > 0) term_newline(t);
-    build_prompt();
     term_header(t);
 
     gui_window_set_resizable(win, 1);
     gui_window_set_ops(win, &term_ops, t);
     gui_window_focus(win);
     return win;
+}
+
+/* Зміна теми: колір клітинки зберігається в самій клітинці, тому вже надрукований текст
+ * лишився б зі старими кольорами. Замінюємо старі кольори теми на нові (одним проходом,
+ * тож ланцюжки A->B, B->C неможливі). Явні кольори команд (червоний у fetch тощо) не чіпаємо. */
+void gui_terminal_retheme(const theme_t *o, const theme_t *n)
+{
+    uint32_t from[4] = { o->term_fg, o->term_prompt, o->term_user, o->term_dir };
+    uint32_t to[4]   = { n->term_fg, n->term_prompt, n->term_user, n->term_dir };
+
+    for (int i = 0; i < TERM_MAX; i++) {
+        if (!terms[i].used) continue;
+        for (int y = 0; y < TERM_LINES; y++) {
+            uint32_t *row = terms[i].cells[y];
+            for (int x = 0; x < TERM_COLS_MAX; x++) {
+                uint32_t col = row[x] & 0xFFFFFF;
+                for (int k = 0; k < 4; k++) {
+                    if (col == from[k]) { row[x] = (row[x] & 0xFF000000u) | to[k]; break; }
+                }
+            }
+        }
+    }
 }

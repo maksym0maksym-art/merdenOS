@@ -27,6 +27,7 @@ static uint32_t cfg_gw   = NET_IP(10, 0, 2, 2);
 static uint32_t cfg_dns  = NET_IP(10, 0, 2, 3);
 
 static struct net_device *nic;
+static struct net_device *e1000_nic;
 static uint8_t our_mac[6];
 static const uint8_t BCAST[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 
@@ -433,7 +434,17 @@ int net_ping(uint32_t ip, int count, void (*out)(const char *line))
 /* ---------- конфігурація / ініціалізація ---------- */
 
 int net_ready(void) { return nic != 0; }
-int net_link_up(void) { return e1000_link_up(); }
+
+int net_link_up(void)
+{
+    if (!nic)
+        return 0;
+
+    if (nic == e1000_nic)
+        return e1000_link_up();
+
+    return 1;
+}
 
 void net_set_config(uint32_t ip, uint32_t mask, uint32_t gw, uint32_t dns)
 {
@@ -444,6 +455,42 @@ uint32_t net_get_mask(void) { return cfg_mask; }
 uint32_t net_get_gw(void)   { return cfg_gw; }
 uint32_t net_get_dns(void)  { return cfg_dns; }
 const uint8_t *net_get_mac(void) { return our_mac; }
+
+void net_use_device(struct net_device *dev, int is_usb)
+{
+    (void)is_usb;
+
+    if (!dev || !dev->registered)
+        return;
+
+    nic = dev;
+
+    for (int i = 0; i < 6; i++)
+        our_mac[i] = dev->mac[i];
+
+    /* Очищаємо ARP-кеш для нового інтерфейсу */
+    for (int i = 0; i < ARP_CACHE_N; i++)
+        arp_cache[i].valid = 0;
+}
+
+void net_release_device(struct net_device *dev)
+{
+    if (!dev || nic != dev)
+        return;
+
+    nic = e1000_nic;
+
+    if (e1000_nic) {
+        for (int i = 0; i < 6; i++)
+            our_mac[i] = e1000_nic->mac[i];
+    } else {
+        for (int i = 0; i < 6; i++)
+            our_mac[i] = 0;
+    }
+
+    for (int i = 0; i < ARP_CACHE_N; i++)
+        arp_cache[i].valid = 0;
+}
 
 void net_init(void)
 {
@@ -457,8 +504,11 @@ void net_init(void)
         return;
     }
 
-    nic = e1000_dev();
-    mcopy(our_mac, nic->mac, 6);
+    e1000_nic = e1000_dev();
+    nic = e1000_nic;
+
+    if (nic)
+        mcopy(our_mac, nic->mac, 6);
 
     char buf[64];
     net_fmt_mac(buf, our_mac);

@@ -71,9 +71,13 @@ static void gchar(int cx, int cy, char ch, uint32_t fg, uint32_t bg)
     for (int r = 0; r < CH; r++) {
         uint8_t bits = g[r];
         if (!bits) continue;
-        for (int b = 0; b < 8; b++)
-            if (bits & (0x80 >> b))
-                vrect(px + b, py + r, 1, 1, fg);
+        for (int b = 0; b < 8; ) {                  /* відрізок підряд встановлених біт -> один прямокутник */
+            if (!(bits & (0x80 >> b))) { b++; continue; }
+            int e = b;
+            while (e < 8 && (bits & (0x80 >> e))) e++;
+            vrect(px + b, py + r, e - b, 1, fg);
+            b = e;
+        }
     }
 }
 
@@ -510,23 +514,36 @@ static void draw_field(int row, const char *label, const char *val, int active)
     if (active) gchar(25 + slen(val), row, '_', COL_BLACK, bg);
 }
 
+static void name_static(void)
+{
+    base_screen();
+    dbox(2, 3, 60, 14, COL_FG);
+    gtext(4, 4, "Who will use this computer?", COL_FG, COL_BG);
+    hline(3, 5, 58, COL_FG);
+    gtext(6, 7, "Username:", COL_FG, COL_BG);
+    gtext(6, 9, "Computer name:", COL_FG, COL_BG);
+    gtext(4, 12, "Letters a-z, digits, '-' and '_' only (max 15).", COL_DIM, COL_BG);
+    gtext(4, 14, "You will see:", COL_DIM, COL_BG);
+    gtext(1, GROWS - 2, "Tab: Next field   Enter: Continue   Esc: Defaults", COL_FG, COL_BG);
+}
+
+static void name_dynamic(char *const f[2], int cur)
+{
+    draw_field(7,  "Username:",      f[0], cur == 0);
+    draw_field(9,  "Computer name:", f[1], cur == 1);
+    char t[48]; scopy(t, f[0], sizeof t); sappend(t, "@", sizeof t); sappend(t, f[1], sizeof t);
+    cfill(18, 14, 40, 1, COL_BG);
+    gtext(18, 14, t, COL_GREEN, COL_BG);
+}
+
 static void screen_name(void)
 {
     char *f[2] = { g_cfg.user, g_cfg.host };
     int cur = 0;
     key_text = 1;
+    name_static();                                /* статика — один раз */
     for (;;) {
-        base_screen();
-        dbox(2, 3, 60, 14, COL_FG);
-        gtext(4, 4, "Who will use this computer?", COL_FG, COL_BG);
-        hline(3, 5, 58, COL_FG);
-        draw_field(7,  "Username:",      f[0], cur == 0);
-        draw_field(9,  "Computer name:", f[1], cur == 1);
-        gtext(4, 12, "Letters a-z, digits, '-' and '_' only (max 15).", COL_DIM, COL_BG);
-        gtext(4, 14, "You will see:", COL_DIM, COL_BG);
-        char t[48]; scopy(t, f[0], sizeof t); sappend(t, "@", sizeof t); sappend(t, f[1], sizeof t);
-        gtext(18, 14, t, COL_GREEN, COL_BG);
-        gtext(1, GROWS - 2, "Tab: Next field   Enter: Continue   Esc: Defaults", COL_FG, COL_BG);
+        name_dynamic(f, cur);                     /* лише поля і рядок "You will see" */
 
         int k = key_wait();
         int n = slen(f[cur]);
@@ -581,30 +598,41 @@ static void draw_prompt_preview(int sel)
     gtext(37, 15, " characters and colours)", COL_DIM, COL_BG);
 }
 
+static void prompt_static(void)
+{
+    base_screen();
+    dbox(1, 2, 33, 21, COL_FG);
+    dbox(35, 2, 44, 21, COL_FG);
+    gtext(3, 3, "Choose your prompt:", COL_DIM, COL_BG);
+    gtext(37, 3, "Preview:", COL_DIM, COL_BG);
+    gtext(1, GROWS - 2, "Up/Down: Select   Enter: Next   Esc: Back", COL_FG, COL_BG);
+}
+
+static void prompt_list(int sel)
+{
+    for (int i = 0; i < PROMPT_COUNT; i++) {
+        int hl = (i == sel);
+        uint32_t fg = hl ? COL_BLACK : COL_FG, bg = hl ? COL_DIM : COL_BG;
+        cfill(3, 5 + i, 30, 1, bg);
+        gchar(3, 5 + i, hl ? '>' : ' ', fg, bg);
+        gtext(5, 5 + i, pname[i], fg, bg);
+    }
+}
+
 static int screen_prompt(void)         /* 1 - далі, 0 - назад */
 {
     int sel = g_cfg.prompt;
+    prompt_static();
+    prompt_list(sel);
+    draw_prompt_preview(sel);
     for (;;) {
-        base_screen();
-        dbox(1, 2, 33, 21, COL_FG);
-        dbox(35, 2, 44, 21, COL_FG);
-        gtext(3, 3, "Choose your prompt:", COL_DIM, COL_BG);
-        gtext(37, 3, "Preview:", COL_DIM, COL_BG);
-        for (int i = 0; i < PROMPT_COUNT; i++) {
-            int hl = (i == sel);
-            uint32_t fg = hl ? COL_BLACK : COL_FG, bg = hl ? COL_DIM : COL_BG;
-            cfill(3, 5 + i, 30, 1, bg);
-            gchar(3, 5 + i, hl ? '>' : ' ', fg, bg);
-            gtext(5, 5 + i, pname[i], fg, bg);
-        }
-        draw_prompt_preview(sel);
-        gtext(1, GROWS - 2, "Up/Down: Select   Enter: Next   Esc: Back", COL_FG, COL_BG);
-
         int k = key_wait();
+        int old = sel;
         if (k == K_UP && sel > 0) sel--;
         else if (k == K_DOWN && sel < PROMPT_COUNT - 1) sel++;
         else if (k == K_ENTER) { g_cfg.prompt = sel; return 1; }
         else if (k == K_ESC) return 0;
+        if (sel != old) { prompt_list(sel); draw_prompt_preview(sel); }
     }
 }
 
@@ -635,41 +663,58 @@ static uint32_t cfg_render(char *out, uint32_t cap, const uint8_t *t, uint32_t n
 #define MODE_LIVE    1
 #define STEP_BACK   (-1)
 
-static int screen_mode(void)           /* MODE_INSTALL / MODE_LIVE; STEP_BACK (Esc) - пропустити Setup */
+static void mode_static(void)
+{
+    base_screen();
+    dbox(1, 2, 33, 21, COL_FG);
+    dbox(35, 2, 44, 21, COL_FG);
+    gtext(3, 3, "What do you want to do?", COL_DIM, COL_BG);
+    gtext(38, 3, "Selected:", COL_DIM, COL_BG);
+    gtext(1, GROWS - 2, "Up/Down: Select   Enter: Next   Esc: Skip setup", COL_FG, COL_BG);
+}
+
+static void mode_list(int sel)
 {
     static const char *const mname[2] = { "Install MerdenOS", "Try MerdenOS (Live)" };
-    int sel = MODE_INSTALL;
-    for (;;) {
-        base_screen();
-        dbox(1, 2, 33, 21, COL_FG);
-        dbox(35, 2, 44, 21, COL_FG);
-        gtext(3, 3, "What do you want to do?", COL_DIM, COL_BG);
-        for (int i = 0; i < 2; i++) {
-            int hl = (i == sel);
-            uint32_t fg = hl ? COL_BLACK : COL_FG, bg = hl ? COL_DIM : COL_BG;
-            cfill(3, 5 + i, 30, 1, bg);
-            gchar(3, 5 + i, hl ? '>' : ' ', fg, bg);
-            gtext(5, 5 + i, mname[i], fg, bg);
-        }
-        gtext(38, 3, "Selected:", COL_DIM, COL_BG);
-        draw_icon(sel == MODE_LIVE);
-        if (sel == MODE_LIVE) {
-            gtext(38, 13, "Try MerdenOS without installing", COL_FG, COL_BG);
-            gtext(38, 15, "The system runs from RAM.", COL_DIM, COL_BG);
-            gtext(38, 16, "Nothing is written to any disk.", COL_DIM, COL_BG);
-        } else {
-            gtext(38, 13, "Install MerdenOS to a disk", COL_FG, COL_BG);
-            gtext(38, 15, "You will choose a username and a", COL_DIM, COL_BG);
-            gtext(38, 16, "prompt style, then the disk.", COL_DIM, COL_BG);
-        }
-        gtext(38, 19, "Press Enter to continue.", COL_GREEN, COL_BG);
-        gtext(1, GROWS - 2, "Up/Down: Select   Enter: Next   Esc: Skip setup", COL_FG, COL_BG);
+    for (int i = 0; i < 2; i++) {
+        int hl = (i == sel);
+        uint32_t fg = hl ? COL_BLACK : COL_FG, bg = hl ? COL_DIM : COL_BG;
+        cfill(3, 5 + i, 30, 1, bg);
+        gchar(3, 5 + i, hl ? '>' : ' ', fg, bg);
+        gtext(5, 5 + i, mname[i], fg, bg);
+    }
+}
 
+static void mode_info(int sel)
+{
+    cfill(38, 4, 40, 17, COL_BG);                 /* лише права панель, не весь екран */
+    draw_icon(sel == MODE_LIVE);
+    if (sel == MODE_LIVE) {
+        gtext(38, 13, "Try MerdenOS without installing", COL_FG, COL_BG);
+        gtext(38, 15, "The system runs from RAM.", COL_DIM, COL_BG);
+        gtext(38, 16, "Nothing is written to any disk.", COL_DIM, COL_BG);
+    } else {
+        gtext(38, 13, "Install MerdenOS to a disk", COL_FG, COL_BG);
+        gtext(38, 15, "You will choose a username and a", COL_DIM, COL_BG);
+        gtext(38, 16, "prompt style, then the disk.", COL_DIM, COL_BG);
+    }
+    gtext(38, 19, "Press Enter to continue.", COL_GREEN, COL_BG);
+}
+
+static int screen_mode(void)
+{
+    int sel = MODE_INSTALL;
+    mode_static();
+    mode_list(sel);
+    mode_info(sel);
+    for (;;) {
         int k = key_wait();
+        int old = sel;
         if (k == K_UP && sel > 0) sel--;
         else if (k == K_DOWN && sel < 1) sel++;
         else if (k == K_ENTER) return sel;
         else if (k == K_ESC) return STEP_BACK;
+        if (sel != old) { mode_list(sel); mode_info(sel); }   /* перемальовуємо тільки при зміні */
     }
 }
 

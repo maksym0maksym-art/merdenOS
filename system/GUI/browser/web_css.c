@@ -1,3 +1,4 @@
+
 #include "web.h"
 
 enum {
@@ -1124,6 +1125,12 @@ void css_cascade(wpage *pg) {
                 char *buf = (char *)web_raw_alloc(65536);
                 if (buf) {
                     int got = pg->host->fetch(pg->host->user, url, buf, 65535);
+                    if (pg->host->log) {
+                        char m[300], t[16];
+                        w_scopy(m, sizeof m, "css "); w_scat(m, sizeof m, url);
+                        w_scat(m, sizeof m, " -> "); w_itoa(got, t); w_scat(m, sizeof m, t);
+                        pg->host->log(pg->host->user, 0, m);
+                    }
                     if (got > 0) {
                         char *cv = (char *)web_raw_alloc((uint32_t)got + 1);
                         if (cv) { web_utf8_to_1251(buf, got, cv, got + 1); css_parse(pg, cv, w_len(cv), 0); web_raw_free(cv); }
