@@ -3,8 +3,6 @@
 #include "gui.h"
 #include "paint.h"
 
-/* Розмітка цього застосунку розрахована на шрифт 8x18 — лишаємо його тут,
- * поки інтерфейс не перероблено під основний UI_FONT. */
 #define gui_draw_text(x, y, s, c)  gui_draw_text_font((x), (y), (s), (c), FONT_DEFAULT)
 #define gui_draw_char(x, y, ch, c) gui_draw_char_font((x), (y), (ch), (c), FONT_DEFAULT)
 
@@ -123,6 +121,26 @@ static int in_box(int px, int py, int x, int y, int w, int h)
            py >= y &&
            px < x + w &&
            py < y + h;
+}
+
+/* Координати полотна відносно клієнтської області вікна. */
+static void canvas_layout(int cw, int ch, int *x, int *y, int *w, int *h)
+{
+    int aw = cw > PAL_W ? cw - PAL_W : 0;
+    int ah = ch > TB_H ? ch - TB_H : 0;
+    int vw = pmin(aw, CV_W);
+    int vh = pmin(ah, CV_H);
+    if (x) *x = PAL_W + (aw > vw ? (aw - vw) / 2 : 0);
+    if (y) *y = TB_H + (ah > vh ? (ah - vh) / 2 : 0);
+    if (w) *w = vw;
+    if (h) *h = vh;
+}
+
+static void canvas_layout_for_window(gui_window_t *w, int *x, int *y, int *vw, int *vh)
+{
+    int cw = 0, ch = 0;
+    gui_window_client(w, 0, 0, &cw, &ch);
+    canvas_layout(cw, ch, x, y, vw, vh);
 }
 
 static int is_shape(void)
@@ -265,10 +283,12 @@ static void inv_canvas(gui_window_t *w, int x, int y, int ww, int hh)
 {
     int cx;
     int cy;
+    int ox, oy;
 
     gui_window_client(w, &cx, &cy, 0, 0);
+    canvas_layout_for_window(w, &ox, &oy, 0, 0);
 
-    gui_invalidate_rect(cx + PAL_W + x, cy + TB_H + y, ww, hh);
+    gui_invalidate_rect(cx + ox + x, cy + oy + y, ww, hh);
 }
 
 static void inv_seg(gui_window_t *w, int x0, int y0, int x1, int y1, int size)
@@ -433,24 +453,17 @@ static void paint_cb(gui_window_t *win, int cx, int cy, int cw, int ch, void *ct
     (void)win;
     (void)ctx;
 
-    int ax = cx + PAL_W;
-    int ay = cy + TB_H;
+    int ox, oy, bw, bh;
+    canvas_layout(cw, ch, &ox, &oy, &bw, &bh);
+    int ax = cx + ox;
+    int ay = cy + oy;
+    int aw = cw > PAL_W ? cw - PAL_W : 0;
+    int ah = ch > TB_H ? ch - TB_H : 0;
 
-    int aw = cw - PAL_W;
-    int ah = ch - TB_H;
-
-    if (aw > 0 && ah > 0 && vis(ax, ay, aw, ah))
+    if (bw > 0 && bh > 0 && vis(ax, ay, bw, bh))
     {
-        int bw = pmin(aw, CV_W);
-        int bh = pmin(ah, CV_H);
-
+        gui_draw_rect(cx + PAL_W, cy + TB_H, aw, ah, C_BACK);
         draw_canvas(ax, ay, bw, bh);
-
-        if (aw > bw)
-            gui_draw_rect(ax + bw, ay, aw - bw, ah, C_BACK);
-
-        if (ah > bh)
-            gui_draw_rect(ax, ay + bh, bw, ah - bh, C_BACK);
 
         /* попередній перегляд фігури, поки тягнемо мишу */
         if (P.drawing && is_shape())
@@ -538,8 +551,6 @@ static void paint_cb(gui_window_t *win, int cx, int cy, int cw, int ch, void *ct
         gui_draw_text(cx + CLEAR_X + 8, cy + TOOL_Y + 5, "Clear", C_BLACK);
     }
 }
-
-/* ---------- ввід ---------- */
 
 static void set_size(gui_window_t *w, int size)
 {
@@ -630,8 +641,11 @@ static void paint_click(gui_window_t *w, int x, int y, void *ctx)
         return;
     }
 
-    int px = pclamp(x - PAL_W, 0, CV_W - 1);
-    int py = pclamp(y - TB_H,  0, CV_H - 1);
+    int ox, oy, vw, vh;
+    canvas_layout_for_window(w, &ox, &oy, &vw, &vh);
+    if (!in_box(x, y, ox, oy, vw, vh)) return;
+    int px = x - ox;
+    int py = y - oy;
 
     if (is_shape())
     {
@@ -662,8 +676,10 @@ static void paint_drag(gui_window_t *w, int x, int y, void *ctx)
 {
     (void)ctx;
 
-    int px = pclamp(x - PAL_W, 0, CV_W - 1);
-    int py = pclamp(y - TB_H,  0, CV_H - 1);
+    int ox, oy;
+    canvas_layout_for_window(w, &ox, &oy, 0, 0);
+    int px = pclamp(x - ox, 0, CV_W - 1);
+    int py = pclamp(y - oy, 0, CV_H - 1);
 
     if (P.stroking)
     {
@@ -702,8 +718,10 @@ static void paint_release(gui_window_t *w, int x, int y, void *ctx)
 
     if (P.drawing)
     {
-        P.ex = pclamp(x - PAL_W, 0, CV_W - 1);
-        P.ey = pclamp(y - TB_H,  0, CV_H - 1);
+        int ox, oy;
+        canvas_layout_for_window(w, &ox, &oy, 0, 0);
+        P.ex = pclamp(x - ox, 0, CV_W - 1);
+        P.ey = pclamp(y - oy, 0, CV_H - 1);
 
         shape_draw(cv_fill);
 

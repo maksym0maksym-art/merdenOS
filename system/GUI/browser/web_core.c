@@ -16,8 +16,10 @@ void wa_free(warena *a) {
 void wa_reset(warena *a) { a->used = 0; a->overflow = 0; }
 
 void *wa_alloc(warena *a, uint32_t n) {
-    n = (n + 3u) & ~3u;
-    if (!a->base || a->used + n > a->cap) { a->overflow = 1; return 0; }
+    uint32_t mask = (uint32_t)sizeof(void *) - 1u;
+    if (n > UINT32_MAX - mask) { a->overflow = 1; return 0; }
+    n = (n + mask) & ~mask;
+    if (!a->base || n > a->cap || a->used > a->cap - n) { a->overflow = 1; return 0; }
     uint8_t *p = a->base + a->used;
     a->used += n;
     for (uint32_t i = 0; i < n; i++) p[i] = 0;
@@ -214,6 +216,7 @@ void dom_remove(wnode *n) {
 
 void dom_append(wnode *parent, wnode *c) {
     if (!parent || !c) return;
+    for (wnode *a = parent; a; a = a->parent) if (a == c) return;
     dom_remove(c);
     c->parent = parent;
     c->prev = parent->last;

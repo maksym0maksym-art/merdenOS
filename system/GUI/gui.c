@@ -560,6 +560,89 @@ void gui_draw_char_font(int x, int y, char ch, uint32_t color, int font_id) {
     gfx_char_f(gui_font_get(font_id), x, y, (unsigned char)ch, color);
 }
 
+static uint8_t font_coverage(const gui_font_t *f,
+                             const uint8_t *glyph, int x, int y)
+{
+    if (f->aa)
+        return glyph[y * f->w + x];
+
+    const uint8_t *row = glyph + y * f->bpr;
+    return (row[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
+}
+
+static uint8_t font_coverage_scaled(const gui_font_t *f,
+                                    const uint8_t *glyph,
+                                    int x, int y, int out_w, int out_h)
+{
+    /* Координати у форматі 8.8, із вибіркою по центру вихідного пікселя. */
+    int fx = ((2 * x + 1) * f->w * 128) / out_w - 128;
+    int fy = ((2 * y + 1) * f->h * 128) / out_h - 128;
+    int max_x = (f->w - 1) << 8;
+    int max_y = (f->h - 1) << 8;
+
+    if (fx < 0) fx = 0;
+    if (fy < 0) fy = 0;
+    if (fx > max_x) fx = max_x;
+    if (fy > max_y) fy = max_y;
+
+    int x0 = fx >> 8, y0 = fy >> 8;
+    int x1 = x0 + 1 < f->w ? x0 + 1 : x0;
+    int y1 = y0 + 1 < f->h ? y0 + 1 : y0;
+    int wx = fx & 255, wy = fy & 255;
+
+    int a00 = font_coverage(f, glyph, x0, y0);
+    int a10 = font_coverage(f, glyph, x1, y0);
+    int a01 = font_coverage(f, glyph, x0, y1);
+    int a11 = font_coverage(f, glyph, x1, y1);
+
+    int top = (a00 * (256 - wx) + a10 * wx + 128) >> 8;
+    int bot = (a01 * (256 - wx) + a11 * wx + 128) >> 8;
+    return (uint8_t)((top * (256 - wy) + bot * wy + 128) >> 8);
+}
+
+void gui_draw_char_font_scaled(int x, int y, char ch, uint32_t color,
+                               int font_id, int out_w, int out_h)
+{
+    const gui_font_t *f = gui_font_get(font_id);
+    if (out_w <= 0 || out_h <= 0) return;
+
+    if (x + out_w <= clip.x || x >= clip.x + clip.w ||
+        y + out_h <= clip.y || y >= clip.y + clip.h)
+        return;
+
+    const uint8_t *glyph =
+        f->data + (int)(uint8_t)ch * f->h * f->bpr;
+
+    int x0 = x > clip.x ? x : clip.x;
+    int y0 = y > clip.y ? y : clip.y;
+    int x1 = x + out_w < clip.x + clip.w ? x + out_w : clip.x + clip.w;
+    int y1 = y + out_h < clip.y + clip.h ? y + out_h : clip.y + clip.h;
+
+    uint32_t fr = (color >> 16) & 255;
+    uint32_t fg = (color >> 8) & 255;
+    uint32_t fb = color & 255;
+
+    for (int py = y0; py < y1; py++) {
+        uint32_t *dst = &back[py * W];
+        int sy = py - y;
+
+        for (int px = x0; px < x1; px++) {
+            int sx = px - x;
+            uint32_t a = font_coverage_scaled(f, glyph, sx, sy, out_w, out_h);
+            if (!a) continue;
+
+            uint32_t d = dst[px];
+            uint32_t ia = 255 - a;
+
+            uint32_t r = (fr * a + ((d >> 16) & 255) * ia + 127) / 255;
+            uint32_t g = (fg * a + ((d >> 8) & 255) * ia + 127) / 255;
+            uint32_t b = (fb * a + (d & 255) * ia + 127) / 255;
+
+            dst[px] = (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
 void gui_draw_text_font(int x, int y, const char *s, uint32_t color, int font_id) {
     const gui_font_t *f = gui_font_get(font_id);
     for (; *s; s++, x += f->w) gfx_char_f(f, x, y, (unsigned char)*s, color);

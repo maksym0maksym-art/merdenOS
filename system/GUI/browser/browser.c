@@ -323,6 +323,7 @@ static void relayout(br_t *b) {
     if (!b->pg) return;
     int vw = b->cw - 10;
     if (vw < 100) vw = 100;
+    wpage_viewport(b->pg, vw, view_h(b));
     wpage_relayout_if_needed(b->pg, vw);
     if (b->pg->scroll_to >= 0) { b->scroll = b->pg->scroll_to; b->pg->scroll_to = -1; }
     clamp_scroll(b);
@@ -354,7 +355,15 @@ static void load_task(void) {
         g_res_deadline = klog_uptime_ms() + 20000u;      /* на всі підресурси сторінки — 20 с */
         net_http_stage = "build";
         job.pg = wpage_new(&ob->host);                    /* HTML/CSS/JS + завантаження CSS/скриптів тут, а не в GUI */
-        if (job.pg) wpage_load(job.pg, job.buf, job.n, job.url);
+        if (job.pg) {
+            wpage_viewport(job.pg, ob->cw > 110 ? ob->cw - 10 : 100, view_h(ob));
+            if (wpage_load(job.pg, job.buf, job.n, job.url) != 0) {
+                wpage_free(job.pg); job.pg=0; job.n=-1;
+                s_copy(job.err,sizeof job.err,"HTML/DOM initialization failed");
+            }
+        } else {
+            job.n=-1; s_copy(job.err,sizeof job.err,"Not enough browser heap memory");
+        }
     }
     g_res_deadline = 0;
     job.state = 2;
@@ -402,7 +411,8 @@ static void show_error(br_t *b, const char *url, const char *why) {
     s_cat(html, 2048, "</p><p><a href='about:home'>Home</a> | <a href='about:net'>Network status</a></p></body></html>");
     if (b->pg) wpage_free(b->pg);
     b->pg = wpage_new(&b->host);
-    if (b->pg) wpage_load(b->pg, html, s_len(html), "about:error");
+    if (b->pg && wpage_load(b->pg, html, s_len(html), "about:error") != 0) { wpage_free(b->pg); b->pg=0; }
+    if (!b->pg) { b->status_err=1; s_copy(b->status,sizeof b->status,why); }
     kfree(html);
 }
 
@@ -483,6 +493,8 @@ static void br_navigate(br_t *b, const char *url_in, int push) {
             inv(b);
             return;
         }
+        /* Do not keep two complete page arenas in the kernel heap during navigation. */
+        if (b->pg) { wpage_free(b->pg); b->pg=0; }
         char *jb = (char *)kmalloc(LOAD_MAX);
         if (!jb) { show_error(b, url, "out of memory"); goto done; }
         job.buf = jb; job.owner = b; job.push = push; job.n = 0; job.err[0] = 0; job.pg = 0;
@@ -511,10 +523,12 @@ static void br_navigate(br_t *b, const char *url_in, int push) {
     } else {
         if (b->pg) wpage_free(b->pg);
         b->pg = wpage_new(&b->host);
-        if (!b->pg) { kfree(buf); goto done; }
+        if (!b->pg) { kfree(buf); show_error(b,url,"Not enough browser heap memory"); goto done; }
         b->con_n = 0;
-        wpage_load(b->pg, buf, n, url);
+        wpage_viewport(b->pg, b->cw > 110 ? b->cw - 10 : 100, view_h(b));
+        int rc=wpage_load(b->pg, buf, n, url);
         kfree(buf);
+        if(rc) show_error(b,url,"HTML/DOM initialization failed");
     }
 done:
     s_copy(b->url, sizeof b->url, url);
@@ -610,8 +624,47 @@ static void go_typed(br_t *b) {
 static void g_rect(void *u, int x, int y, int w, int h, uint32_t c) { (void)u; gui_draw_rect(x, y, w, h, c); }
 static void g_text(void *u, int x, int y, const char *s, int n, uint32_t c) {
     (void)u;
-    for (int i = 0; i < n; i++) gui_draw_char(x + i * 8, y, s[i], c);
+    /* Беремо згладжений системний гліф FONT_UI і підганяємо до браузерної
+       клітинки 8x18, щоб не змінювати метрики верстки та інші файли. */
+    for (int i = 0; i < n; i++) {
+        const uint8_t *glyph = font_ui_aa[(uint8_t)s[i]];
+        for (int row = 0; row < 18; row++) {
+            int sy = row * UI_FH / 18;
+            int col = 0;
+            while (col < 8) {
+                int sx = col * UI_FW / 8;
+                if (glyph[sy * UI_FW + sx] < 128) { col++; continue; }
+                int start = col++;
+                while (col < 8) {
+                    sx = col * UI_FW / 8;
+                    if (glyph[sy * UI_FW + sx] < 128) break;
+                    col++;
+                }
+                gui_draw_rect(x + i * 8 + start, y + row, col - start, 1, c);
+            }
+        }
+    }
 }
+
+static void g_text_px(void *u, int x, int y,
+                      const char *s, int n, uint32_t color,
+                      int px, int bold)
+{
+    (void)u;
+
+    int cw = (12 * px + 12) / 24;
+    if (cw < 1) cw = 1;
+
+    for (int i = 0; i < n; i++) {
+        int gx = x + i * cw;
+        gui_draw_char_font_scaled(gx, y, s[i], color, FONT_UI, cw, px);
+
+        if (bold)
+            gui_draw_char_font_scaled(gx + 1, y, s[i],
+                                      color, FONT_UI, cw, px);
+    }
+}
+
 static void g_image(void *u, int x, int y, int w, int h, const uint32_t *px, int sw, int sh) {
     (void)u; gui_draw_image(x, y, w, h, px, sw, sh);
 }
@@ -819,7 +872,13 @@ static void br_paint(gui_window_t *win, int cx, int cy, int cw, int ch, void *ct
 
     if (b->home) home_paint(b, cx, cy, cw, vh);
     else if (b->pg) {
-        web_gfx_t g = { g_rect, g_text, g_image, 0 };
+       web_gfx_t g = {
+        .rect = g_rect,
+        .text = g_text,
+        .text_px = g_text_px,
+        .image = g_image,
+        .user = 0
+        };
         wpage_paint(b->pg, &g, cx, cy + TB_H, cw - 10, vh, b->scroll);
         int track_x = cx + cw - 10;
         gui_draw_rect(track_x, cy + TB_H, 10, vh, C_ST);

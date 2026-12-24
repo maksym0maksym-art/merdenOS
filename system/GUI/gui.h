@@ -171,6 +171,8 @@ void gui_draw_char_scaled(int x, int y, char ch, uint32_t color, int scale);
 /* Шрифти (id з kernel/fonts/fonts.h: FONT_SMALL, FONT_BOLD, FONT_LARGE ...) */
 void gui_draw_text_font(int x, int y, const char *s, uint32_t color, int font_id);
 void gui_draw_char_font(int x, int y, char ch, uint32_t color, int font_id);
+void gui_draw_char_font_scaled(int x, int y, char ch, uint32_t color,
+                               int font_id, int w, int h);
 int  gui_text_width_font(const char *s, int font_id);
 void gui_font_set_ui(int id);
 int  gui_font_get_ui(void);

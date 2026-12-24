@@ -23,8 +23,8 @@ static int g_depth;
 static int g_trail;
 static int g_overflow;
 
-int web_cell_w(int px) { return px <= 20 ? 8 : (8 * px + 9) / 18; }
-static int glyph_h(int px) { return px <= 20 ? 18 : px; }
+int web_cell_w(int px) { return (12 * px + 12) / 24; }
+static int glyph_h(int px) { return px > 0 ? px : 1; }
 int web_line_h(int px) { return px <= 20 ? 22 : px + px / 4; }
 static int line_of(const wstyle *st) { return st->line_h > 0 ? st->line_h : web_line_h(st->font_px); }
 static int imax(int a, int b) { return a > b ? a : b; }
@@ -53,6 +53,28 @@ static void translate(int from, int to, int dx, int dy) {
     for (int i = from; i < to && i < P->nitems; i++) { P->items[i].x += dx; P->items[i].y += dy; }
 }
 
+/* A translated item range must also move DOM geometry used by focus and JS. */
+static void move_subtree(wnode *root,int dx,int dy) {
+    if(!dx&&!dy)return;
+    wnode *c=root;
+    while(c){
+        if(c->kind==0 && c->st.display!=D_NONE){c->bx+=dx;c->by+=dy;c->ly+=dy;}
+        if(c->kind==0 && c->st.display!=D_NONE && c->first){c=c->first;continue;}
+        while(c!=root && !c->next)c=c->parent;
+        if(c==root)break;
+        c=c->next;
+    }
+}
+static void move_box(wnode *n,int from,int to,int dx,int dy){
+    translate(from,to,dx,dy);move_subtree(n,dx,dy);
+}
+static int align_offset(int align,int room){return room>0?(align==1?room/2:align==2?room:0):0;}
+static int inner_target_h(const wstyle *s){
+    int extra=s->pt+s->pb+s->bw[0]+s->bw[2];
+    int h=s->height>=0?s->height-(s->box_border?extra:0):0;
+    int m=s->minh>=0?s->minh-(s->box_border?extra:0):0;
+    return imax(0,imax(h,m));
+}
 static void patch_box(wnode *n, int bx, int y, int bw, int h) {
     if (n->box_item < 0) return;
     const wstyle *st = &n->st;
@@ -175,7 +197,7 @@ static int nat_content(wnode *n, int depth) {
         return (mx + 3) * web_cell_w(st->font_px);
     }
     int best = 0, cur = 0;
-    int row = (st->display == D_FLEX && !st->flex_dir) || st->display == D_TABLE_ROW;
+    int row = ((st->display == D_FLEX || st->inline_layout==1) && !st->flex_dir) || st->display == D_TABLE_ROW;
     int gaps = 0;
     for (wnode *c = n->first; c; c = c->next) {
         if (c->kind == 1) {
@@ -190,7 +212,7 @@ static int nat_content(wnode *n, int depth) {
         else if (block_level(c)) { best = imax(best, cur); cur = 0; best = imax(best, w); }
         else cur += w;
     }
-    if (row && st->display == D_FLEX && gaps > 1) cur += st->gap * (gaps - 1);
+    if (row && (st->display == D_FLEX || st->inline_layout==1) && gaps > 1) cur += st->gap * (gaps - 1);
     return imax(best, cur);
 }
 
@@ -294,8 +316,7 @@ static void il_flush(int blank_h) {
             x += fr->w; i++;
         } else {
             int dy = il->y + (lh - fr->h) / 2 + (fr->el->st.mt == W_AUTO ? 0 : fr->el->st.mt);
-            translate(fr->is, fr->ie, x, dy);
-            fr->el->bx += x; fr->el->by += dy;
+            move_box(fr->el,fr->is,fr->ie,x,dy);
             x += fr->w; i++;
         }
     }
@@ -412,7 +433,7 @@ static void il_atom(wnode *el) {
     frag_t *f = il_new_frag();
     f->kind = 2; f->el = el; f->is = start; f->ie = P->nitems;
     f->w = el->bw_ + ml + mr + sp; f->h = h + mt + mb;
-    if (sp) translate(start, P->nitems, sp, 0);
+    if (sp) move_box(el,start,P->nitems,sp,0);
     il->cw += f->w; il->lh = imax(il->lh, f->h); il->started = 1;
 }
 
@@ -540,64 +561,91 @@ static void patch_stretch(wnode *c, int bh) {
 
 static int lay_flex(wnode *n, int cx, int cy, int cw) {
     const wstyle *st = &n->st;
-    int grid = st->display == D_GRID && st->grid_cols > 0;
-    int col = st->display == D_FLEX && st->flex_dir;
-    int gap = st->gap;
+    int grid = st->display == D_GRID || st->inline_layout==2;
+    int cols=st->grid_cols>0?st->grid_cols:1;
+    int col = !grid && st->flex_dir;
+    int target=inner_target_h(st);
+    int direct_text=0,children=0;
+    for(wnode *q=n->first;q;q=q->next){
+        if(q->kind==1){if(!is_blank(q->text))direct_text=1;}
+        else if(q->st.display!=D_NONE)children++;
+    }
+    if(direct_text){
+        /* Preserve anonymous text. Mixed text/element flex uses flow fallback
+           rather than dropping text; a text-only container can be centered. */
+        int from=P->nitems,oldalign=n->st.align;
+        int a=grid?st->justify_items:col?st->align_items:st->justify;
+        if(a==1||a==2)n->st.align=(uint8_t)a;
+        int h=lay_flow(n,cx,cy,cw,0);
+        n->st.align=(uint8_t)oldalign;
+        int dy=align_offset(grid?st->align_items:col?st->justify:st->align_items,target-h);
+        if(dy)translate(from,P->nitems,0,dy);
+        if(dy)for(wnode *q=n->first;q;q=q->next)if(q->kind==0&&q->st.display!=D_NONE)move_subtree(q,0,dy);
+        return imax(h,target);
+    }
+    int gap = st->gap, row_gap=st->row_gap;
     wnode *it[FLEX_LINE];
     int w[FLEX_LINE], base[FLEX_LINE], grow[FLEX_LINE];
     int y = cy;
     wnode *c = n->first;
     int first_line = 1;
     if (col) {
-        int pend = 0, any = 0;
+        int pend = 0, any = 0, from=P->nitems;
         for (; c; c = c->next) {
             if (c->kind == 1 || c->st.display == D_NONE) continue;
-            if (any) y += gap;
+            if (any) y += row_gap;
             int mt = mval(c->st.mt);
             y += imax(pend, mt) * (any ? 1 : 0) + (any ? 0 : mt);
-            int fw = -1, xoff = 0;
-            if (st->align_items == 1 || st->align_items == 2 || st->align_items == 3) {
-                if (c->st.width < 0 && c->st.width_pct < 0) {
-                    fw = imin(nat_total(c, 0) - mval(c->st.ml) - mval(c->st.mr), cw - mval(c->st.ml) - mval(c->st.mr));
-                    int free_ = cw - fw - mval(c->st.ml) - mval(c->st.mr);
-                    xoff = st->align_items == 1 ? free_ / 2 : st->align_items == 2 ? free_ : 0;
-                }
+            int fw = -1;
+            if(st->align_items!=0 && c->st.width<0 && c->st.width_pct<0)
+                fw=imax(0,imin(nat_total(c,0)-mval(c->st.ml)-mval(c->st.mr),cw-mval(c->st.ml)-mval(c->st.mr)));
+            int start=P->nitems;
+            int h=lay_box(c,cx,y,cw,fw);
+            int extra=cw-c->bw_-mval(c->st.ml)-mval(c->st.mr);
+            if(c->st.ml!=W_AUTO && c->st.mr!=W_AUTO){
+                int off=align_offset(st->align_items,extra);
+                move_box(c,start,P->nitems,off,0);
             }
-            int h = lay_box(c, cx + xoff, y, cw, fw);
             y += h; pend = mval(c->st.mb); any = 1;
         }
-        return (y - cy) + pend;
+        int h=y-cy+pend,off=align_offset(st->justify,target-h);
+        if(off){
+            translate(from,P->nitems,0,off);
+            for(wnode *q=n->first;q;q=q->next)if(q->kind==0&&q->st.display!=D_NONE)move_subtree(q,0,off);
+        }
+        return imax(h,target);
     }
     while (c) {
         int cnt = 0, sumw = 0;
         while (c && cnt < FLEX_LINE) {
             if (c->kind == 1 || c->st.display == D_NONE) { c = c->next; continue; }
             int b;
-            if (grid) b = (cw - gap * (st->grid_cols - 1)) / st->grid_cols - mval(c->st.ml) - mval(c->st.mr);
+            if (grid) b = (cw - gap * (cols - 1)) / cols - mval(c->st.ml) - mval(c->st.mr);
+            else if (c->st.flex_basis >= 0 || c->st.flex_basis_pct >= 0) { b=c->st.flex_basis_pct>=0?cw*c->st.flex_basis_pct/100:c->st.flex_basis; if(!c->st.box_border)b+=c->st.pl+c->st.pr+c->st.bw[1]+c->st.bw[3]; }
             else if (c->st.width >= 0) b = c->st.box_border ? c->st.width : c->st.width + c->st.pl + c->st.pr + c->st.bw[1] + c->st.bw[3];
             else if (c->st.width_pct >= 0) b = cw * c->st.width_pct / 100;
             else b = nat_total(c, 0) - mval(c->st.ml) - mval(c->st.mr);
             int outer = b + mval(c->st.ml) + mval(c->st.mr);
             int need = sumw + outer + (cnt ? gap : 0);
-            if (cnt && ((st->flex_wrap && need > cw) || (grid && cnt >= st->grid_cols))) break;
+            if (cnt && ((st->flex_wrap && need > cw) || (grid && cnt >= cols))) break;
             it[cnt] = c; base[cnt] = b; grow[cnt] = grid ? 0 : c->st.flex_grow; w[cnt] = b;
             sumw = need; cnt++;
             c = c->next;
         }
         if (cnt == 0) break;
-        if (!first_line) y += gap;
+        if (!first_line) y += row_gap;
         first_line = 0;
-        int free_ = cw - sumw, totgrow = 0, totbase = 0;
-        for (int i = 0; i < cnt; i++) { totgrow += grow[i]; totbase += base[i]; }
+        int free_ = cw - sumw, totgrow = 0; int64_t totbase=0;
+        for (int i = 0; i < cnt; i++) { totgrow += grow[i]; totbase += (int64_t)base[i]*it[i]->st.flex_shrink; }
         if (free_ > 0 && totgrow > 0) {
             int given = 0;
-            for (int i = 0; i < cnt; i++) { int d = free_ * grow[i] / totgrow; w[i] = base[i] + d; given += d; }
+            for (int i = 0; i < cnt; i++) { int d = (int)((int64_t)free_ * grow[i] / totgrow); w[i] = base[i] + d; given += d; }
             for (int i = cnt - 1; i >= 0; i--) if (grow[i]) { w[i] += free_ - given; break; }
             free_ = 0;
         } else if (free_ < 0 && totbase > 0 && !grid) {
             for (int i = 0; i < cnt; i++) {
-                w[i] = base[i] + free_ * base[i] / totbase;
-                if (w[i] < 20) w[i] = 20;
+                w[i] = base[i] + (int)((int64_t)free_ * base[i] * it[i]->st.flex_shrink / totbase);
+                if (w[i] < 0) w[i] = 0;
                 int extra = it[i]->st.pl + it[i]->st.pr + it[i]->st.bw[1] + it[i]->st.bw[3];
                 if (w[i] < extra) w[i] = extra;
             }
@@ -610,31 +658,36 @@ static int lay_flex(wnode *n, int cx, int cy, int cw) {
             case 2: off = free_; break;
             case 3: if (cnt > 1) between = gap + free_ / (cnt - 1); break;
             case 4: off = free_ / (2 * cnt); between = gap + free_ / cnt; break;
+            case 5: off=free_/(cnt+1);between=gap+off;break;
             }
         }
         int x = cx + off, rowh = 0;
+        int single_line=(!grid && !st->flex_wrap && !c && first_line==0 && y==cy) || (grid && children<=cols && y==cy);
         int st_i[FLEX_LINE], en_i[FLEX_LINE], hh[FLEX_LINE], bx[FLEX_LINE];
         for (int i = 0; i < cnt; i++) {
             int mt = mval(it[i]->st.mt), mb = mval(it[i]->st.mb);
             st_i[i] = P->nitems;
             bx[i] = x;
-            int h = lay_box(it[i], x, y + mt, cw, w[i]);
+            int fw=w[i],xoff=0;
+            if(grid && st->justify_items){
+                int nat=it[i]->st.width_pct>=0 ? fw*it[i]->st.width_pct/100 : nat_total(it[i],0)-mval(it[i]->st.ml)-mval(it[i]->st.mr);
+                fw=imax(0,imin(fw,nat)); xoff=align_offset(st->justify_items,w[i]-fw);
+            }
+            int h = lay_box(it[i], x+xoff, y + mt, cw, fw);
             en_i[i] = P->nitems;
             hh[i] = h + mt + mb;
             rowh = imax(rowh, hh[i]);
             x += w[i] + mval(it[i]->st.ml) + mval(it[i]->st.mr) + between;
         }
-        for (int i = 0; i < cnt; i++) {
-            int mt = mval(it[i]->st.mt), mb = mval(it[i]->st.mb);
-            int ai = st->align_items;
-            if (ai == 0 && it[i]->st.height < 0 && it[i]->st.height_pct < 0) {
-                if (rowh > hh[i]) patch_stretch(it[i], it[i]->bh_ + rowh - hh[i]);
-            } else if (ai == 1) translate(st_i[i], en_i[i], 0, (rowh - hh[i]) / 2);
-            else if (ai == 2) translate(st_i[i], en_i[i], 0, rowh - hh[i]);
-            if (ai == 1 || ai == 2) {
-                if (it[i]->box_item >= 0) { int d = ai == 1 ? (rowh - hh[i]) / 2 : rowh - hh[i]; (void)d; }
+        if(single_line && target>rowh)rowh=target;
+        for(int i=0;i<cnt;i++){
+            int ai=st->align_items;
+            if(ai==0 && it[i]->st.height<0 && it[i]->st.height_pct<0){
+                if(rowh>hh[i])patch_stretch(it[i],it[i]->bh_+rowh-hh[i]);
+            }else{
+                int off=align_offset(ai,rowh-hh[i]);
+                move_box(it[i],st_i[i],en_i[i],0,off);
             }
-            (void)mt; (void)mb;
         }
         y += rowh;
     }
@@ -802,7 +855,7 @@ static int lay_replaced(wnode *n, int cx, int cy, int cw) {
         const char *r = dom_attr(n, "rows");
         int rows = r && w_atoi(r, 0) > 0 ? w_atoi(r, 0) : 3;
         int maxc = cw / cwid; if (maxc < 1) maxc = 1;
-        int i = 0, ln = 0, lastx = 0, lasty = 0;
+        int i = 0, ln = 0, lastx = 0, lasty = 0, caret_off=0;
         int caret = n->caret;
         if (caret > w_len(val)) caret = w_len(val);
         for (;;) {
@@ -812,15 +865,15 @@ static int lay_replaced(wnode *n, int cx, int cy, int cw) {
             if (ln < rows) {
                 int show = l > maxc ? maxc : l;
                 char *buf = (char *)wa_alloc(&P->lay, (uint32_t)show + 1);
-                if (buf) { for (int k = 0; k < show; k++) buf[k] = val[a + k]; buf[show] = 0; if (show) emit_text_run(n, buf, show, cx, cy + ln * lh + (lh - gh) / 2); }
+                if (buf) { for (int k = 0; k < show; k++) buf[k] = val[a + k]; buf[show] = 0; if (show) emit_text_run(n, buf, show, cx+align_offset(st->align,cw-show*cwid), cy + ln * lh + (lh - gh) / 2); }
             }
-            if (caret >= a && caret <= i) { lastx = (caret - a) > maxc ? maxc : caret - a; lasty = ln; }
+            if (caret >= a && caret <= i) { lastx = (caret - a) > maxc ? maxc : caret - a; lasty = ln; caret_off=align_offset(st->align,cw-imin(l,maxc)*cwid); }
             ln++;
             if (!val[i]) break;
             i++;
         }
         if (lasty >= rows) lasty = rows - 1;
-        int ci = add_item(WI_CARET, cx + lastx * cwid, cy + lasty * lh + (lh - gh) / 2, 1, gh, st->color, n);
+        int ci = add_item(WI_CARET, cx + caret_off + lastx * cwid, cy + lasty * lh + (lh - gh) / 2, 1, gh, st->color, n);
         (void)ci;
         return rows * lh;
     }
@@ -839,8 +892,7 @@ static int lay_replaced(wnode *n, int cx, int cy, int cw) {
     if (buf) {
         for (int i = 0; i < vis; i++) buf[i] = pw ? '*' : show[start + i];
         buf[vis] = 0;
-        int tx = cx;
-        if (isbtn) tx = cx + (cw - vis * cwid) / 2;
+        int tx = cx + align_offset(st->align,cw-vis*cwid);
         if (vis) {
             int ti = add_item(WI_TEXT, tx, cy + (lh - gh) / 2, vis * cwid, gh, color, n);
             witem *w = &P->items[ti]; w->text = buf; w->len = vis; w->px = (uint8_t)px; w->bold = st->bold;
@@ -848,7 +900,7 @@ static int lay_replaced(wnode *n, int cx, int cy, int cw) {
     }
     if (!isbtn) {
         int cp = n->caret; if (cp > l) cp = l;
-        add_item(WI_CARET, cx + (cp - start) * cwid, cy + (lh - gh) / 2, 1, gh, st->color, n);
+        add_item(WI_CARET, cx + align_offset(st->align,cw-vis*cwid) + imax(0,cp - start) * cwid, cy + (lh - gh) / 2, 1, gh, st->color, n);
     }
     return lh;
 }
@@ -873,7 +925,7 @@ static int lay_box(wnode *n, int x, int y, int cbw, int force_w) {
         int cwv = -1;
         if (st->width >= 0) cwv = st->width;
         else if (st->width_pct >= 0) cwv = cbw * st->width_pct / 100;
-        if (cwv >= 0) bwid = st->box_border || st->width_pct >= 0 ? cwv : cwv + extra;
+        if (cwv >= 0) bwid = st->box_border ? cwv : cwv + extra;
         else bwid = cbw - ml - mr;
         if (cwv < 0 && st->display == D_TABLE) { int nw = nat_content(n, 0) + extra + 8; if (nw < bwid) bwid = nw; }
         int fixed = cwv >= 0;
@@ -887,8 +939,8 @@ static int lay_box(wnode *n, int x, int y, int cbw, int force_w) {
             int rem = cbw - bwid;
             if (rem < 0) rem = 0;
             if (auto_l && auto_r) ml = mr = rem / 2;
-            else if (auto_l) ml = rem - mr;
-            else mr = rem - ml;
+            else if (auto_l) ml = imax(0,rem - mr);
+            else mr = imax(0,rem - ml);
         }
     }
     if (bwid < extra) bwid = extra;
@@ -906,7 +958,7 @@ static int lay_box(wnode *n, int x, int y, int cbw, int force_w) {
     g_trail = 0;
     if (is_replaced(n)) { ch = lay_replaced(n, cx, cy, cw); g_trail = 0; }
     else if (st->display == D_TABLE) { ch = lay_table(n, cx, cy, cw); g_trail = 0; }
-    else if (st->display == D_FLEX || (st->display == D_GRID && st->grid_cols > 0)) { ch = lay_flex(n, cx, cy, cw); g_trail = 0; }
+    else if (st->display == D_FLEX || st->display == D_GRID || st->inline_layout) { ch = lay_flex(n, cx, cy, cw); g_trail = 0; }
     else {
         if (st->display == D_LIST_ITEM) list_marker(n, cx, cy);
         ch = lay_flow(n, cx, cy, cw, collapsible);
@@ -1019,6 +1071,10 @@ void lay_run(wpage *pg, int width) {
 }
 
 void web_draw_text_px(const web_gfx_t *g, int x, int y, const char *s, int n, uint32_t color, int px, int bold) {
+    if (g->text_px) {
+       g->text_px(g->user, x, y, s, n, color, px, bold);
+        return;
+    }
     if (px <= 20) {
         g->text(g->user, x, y, s, n, color);
         if (bold) g->text(g->user, x + 1, y, s, n, color);
@@ -1600,20 +1656,24 @@ wpage *wpage_new(webhost_t *host) {
     for (unsigned i = 0; i < sizeof *pg; i++) b[i] = 0;
     pg->host = host;
     pg->scroll_to = -1;
-    /* DOM-арена: справжні сторінки (100+ КБ HTML) не вміщаються в 2 МБ, тож пробуємо більше, а якщо пам'яті немає — менше.
-     * Зайві DOM_RESERVE байтів лежать за межею cap і потрібні лише fix_structure. */
-    {
-        uint32_t sz = 8u * 1024u * 1024u;
-        int ok = 0;
-        while (sz >= 2u * 1024u * 1024u) {
-            if (wa_init(&pg->doc, sz + 16384u)) { pg->doc.cap = sz; ok = 1; break; }
-            sz >>= 1;
+    pg->layout_w = 800; pg->viewport_h = 600;
+    /* Keep pages within the kernel's fixed 48 MiB heap. Retry the entire
+       allocation profile, releasing partial arenas before trying smaller ones. */
+    static const uint32_t profiles[][4] = {
+        {8u*1024*1024, 2u*1024*1024, 2u*1024*1024, 2u*1024*1024},
+        {4u*1024*1024, 2u*1024*1024, 1u*1024*1024, 1u*1024*1024},
+        {2u*1024*1024, 1u*1024*1024, 512u*1024, 512u*1024}
+    };
+    int ok=0;
+    for(unsigned i=0;i<sizeof profiles/sizeof profiles[0];i++) {
+        uint32_t d=profiles[i][0];
+        if(wa_init(&pg->doc,d+16384u) && wa_init(&pg->js,profiles[i][1]) &&
+           wa_init(&pg->lay,profiles[i][2]) && wa_init(&pg->css,profiles[i][3])) {
+            pg->doc.cap=d;ok=1;break;
         }
-        if (!ok || !wa_init(&pg->js, 2u * 1024u * 1024u) || !wa_init(&pg->lay, 2u * 1024u * 1024u)) {
-            wpage_free(pg);
-            return 0;
-        }
+        wa_free(&pg->doc);wa_free(&pg->js);wa_free(&pg->lay);wa_free(&pg->css);
     }
+    if(!ok){wpage_free(pg);return 0;}
     return pg;
 }
 
@@ -1629,7 +1689,7 @@ void wpage_free(wpage *pg) {
             else { while (c && c != pg->body && !c->next) c = c->parent; if (!c || c == pg->body) break; c = c->next; }
         }
     }
-    wa_free(&pg->doc); wa_free(&pg->js); wa_free(&pg->lay);
+    wa_free(&pg->doc); wa_free(&pg->js); wa_free(&pg->lay); wa_free(&pg->css);
     web_raw_free(pg);
 }
 
@@ -1695,6 +1755,7 @@ int wpage_load(wpage *pg, const char *html, int len, const char *url) {
     if (!pg->html || !pg->head || !pg->body) return -1;
     js_init(pg);
     load_images(pg);
+    pg->need_style=1; pg->need_layout=1;
     for (wnode *c = pg->html; c; ) {
         if (c->kind == 0 && c->tag == TAG_SCRIPT) {
             const char *src = dom_attr(c, "src");
@@ -1730,8 +1791,14 @@ int wpage_load(wpage *pg, const char *html, int len, const char *url) {
     return 0;
 }
 
+void wpage_viewport(wpage *pg, int width, int height) {
+    if (width < 1 || height < 1) return;
+    if (pg->layout_w != width || pg->viewport_h != height) pg->need_style = pg->need_layout = 1;
+    pg->layout_w = width; pg->viewport_h = height;
+}
+
 void wpage_layout(wpage *pg, int width) {
-    pg->layout_w = width;
+    wpage_viewport(pg, width, pg->viewport_h);
     if (pg->need_style) css_cascade(pg);
     lay_run(pg, width);
     pg->need_style = 0;

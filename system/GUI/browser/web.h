@@ -70,7 +70,7 @@ typedef struct wlistener {
     struct wlistener  *next;
 } wlistener;
 
-enum { WEV_CLICK = 1, WEV_INPUT, WEV_CHANGE, WEV_KEYDOWN, WEV_SUBMIT, WEV_LOAD, WEV_FOCUS, WEV_BLUR };
+enum { WEV_CLICK = 1, WEV_INPUT, WEV_CHANGE, WEV_KEYDOWN, WEV_SUBMIT, WEV_LOAD, WEV_FOCUS, WEV_BLUR, WEV_DOMREADY };
 
 enum {
     D_INLINE = 0, D_BLOCK, D_NONE, D_INLINE_BLOCK, D_LIST_ITEM, D_FLEX, D_GRID,
@@ -89,10 +89,11 @@ typedef struct {
     uint8_t  box_border;
     uint8_t  radius;
     uint8_t  flex_dir, justify, align_items, flex_wrap;
+    uint8_t  justify_items, inline_layout; /* 1 inline-flex, 2 inline-grid */
     uint8_t  text_transform;
     uint8_t  float_;
     uint8_t  collapse;
-    int16_t  flex_grow, gap;
+    int16_t  flex_grow, flex_shrink, flex_basis, flex_basis_pct, gap, row_gap;
     int16_t  grid_cols;
     int16_t  mt, mr, mb, ml;
     int16_t  pt, pr, pb, pl;
@@ -125,6 +126,8 @@ typedef struct wnode {
     wlistener     *listeners;
     struct jsobj  *js;
     wstyle         st;
+    struct cssvar *css_vars;
+    const char    *css_cached, *css_url;
     int32_t        ly;
     int32_t        box_item;
     int32_t        box_h;
@@ -138,6 +141,7 @@ typedef struct wnode {
 #define WNF_FIXED  2
 
 typedef struct wdecl {
+    const char    *custom;
     int16_t        prop;
     uint8_t        imp;
     char          *val;
@@ -153,6 +157,8 @@ typedef struct wsel {
     uint8_t       aop[2];
     uint8_t       nattr;
     uint8_t       pseudo;
+    uint16_t      states;
+    int16_t       nth_a, nth_b;
     uint8_t       comb;
     struct wsel  *prev;
 } wsel;
@@ -198,7 +204,7 @@ typedef struct wtimer {
 } wtimer;
 
 typedef struct wpage {
-    warena     doc, js, lay;
+    warena     doc, js, lay, css;
     wnode     *root, *html, *head, *body;
     char      *title;
     char       url[768];
@@ -208,7 +214,7 @@ typedef struct wpage {
 
     witem     *items;
     int        nitems, capitems;
-    int        doc_h, layout_w;
+    int        doc_h, layout_w, viewport_h;
     int32_t    canvas_bg;
     int        need_style, need_layout;
 
@@ -234,11 +240,14 @@ wpage *wpage_new(webhost_t *host);
 void   wpage_free(wpage *pg);
 int    wpage_load(wpage *pg, const char *html, int len, const char *url);
 void   wpage_layout(wpage *pg, int width);
+void   wpage_viewport(wpage *pg, int width, int height);
 void   wpage_relayout_if_needed(wpage *pg, int width);
 
 typedef struct {
     void (*rect)(void *u, int x, int y, int w, int h, uint32_t color);
     void (*text)(void *u, int x, int y, const char *s, int n, uint32_t color);
+    void (*text_px)(void *u, int x, int y, const char *s, int n,
+                uint32_t color, int px, int bold);
     void (*image)(void *u, int x, int y, int w, int h, const uint32_t *px, int sw, int sh);
     void *user;
 } web_gfx_t;
@@ -277,6 +286,7 @@ void    css_parse(wpage *pg, const char *src, int len, int ua);
 void    css_cascade(wpage *pg);
 int     css_match_simple(wnode *n, const char *selector_text, wpage *pg);
 void    css_apply_inline_prop(wnode *n, const char *prop, const char *val);
+int     css_media_matches(wpage *pg, const char *query);
 int     css_parse_color(const char *s, int32_t *out);
 
 void    lay_run(wpage *pg, int width);

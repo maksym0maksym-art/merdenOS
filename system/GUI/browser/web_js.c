@@ -54,7 +54,10 @@ typedef struct jsrt {
     int      prevented, stopped;
     jsval    retval;
     jsobj   *nat_objs[256];
-    wlistener *doc_listeners;
+    wlistener *doc_listeners, *win_listeners;
+    jsobj *micro[128];
+    unsigned micro_head, micro_len;
+    int draining, ready;
     int      cookie_set;
     char    *cookie;
     uint32_t rng;
@@ -1494,6 +1497,7 @@ enum {
     NF_ST_GET, NF_ST_SET, NF_ST_REMOVE, NF_ST_CLEAR,
     NF_LOC_RELOAD, NF_LOC_ASSIGN,
     NF_FN_CALL, NF_FN_APPLY,
+    NF_MICRO, NF_MATCHMEDIA, NF_COMPUTED, NF_STYLE_SET, NF_STYLE_GET, NF_A_AT, NF_S_AT, NF_STYLE_REMOVE,
     NF_COUNT
 };
 
@@ -1505,7 +1509,8 @@ static const natdef_t natdefs[] = {
     {"", "clearTimeout", NF_CLEARTIMER}, {"", "clearInterval", NF_CLEARTIMER},
     {"", "parseInt", NF_PARSEINT}, {"", "parseFloat", NF_PARSEFLOAT}, {"", "isNaN", NF_ISNAN}, {"", "isFinite", NF_ISFINITE},
     {"", "Number", NF_NUMBER}, {"", "String", NF_STRING}, {"", "Boolean", NF_BOOLEAN},
-    {"", "requestAnimationFrame", NF_RAF}, {"", "Error", NF_ERROR}, {"", "TypeError", NF_ERROR_TYPE}, {"", "RangeError", NF_ERROR_RANGE},
+    {"", "requestAnimationFrame", NF_RAF}, {"", "cancelAnimationFrame", NF_CLEARTIMER},
+    {"", "queueMicrotask", NF_MICRO}, {"", "matchMedia", NF_MATCHMEDIA}, {"", "getComputedStyle", NF_COMPUTED}, {"", "Error", NF_ERROR}, {"", "TypeError", NF_ERROR_TYPE}, {"", "RangeError", NF_ERROR_RANGE},
     {"", "SyntaxError", NF_ERROR_SYNTAX}, {"", "ReferenceError", NF_ERROR_REF}, {"", "Array", NF_ARRAY}, {"", "Object", NF_OBJECT},
     {"console", "log", NF_LOG}, {"console", "info", NF_LOG}, {"console", "debug", NF_LOG},
     {"console", "warn", NF_ERRLOG}, {"console", "error", NF_ERRLOG},
@@ -1520,7 +1525,7 @@ static const natdef_t natdefs[] = {
     {"Array", "isArray", NF_ISARRAY}, {"Array", "from", NF_A_FROM}, {"String", "fromCharCode", NF_FROMCHARCODE}, {"Date", "now", NF_NOW},
     {"Number", "isInteger", NF_N_ISINT}, {"Number", "isSafeInteger", NF_N_ISINT}, {"Number", "isFinite", NF_N_ISFINITE}, {"Number", "isNaN", NF_N_ISNAN},
     {"Number", "parseFloat", NF_PARSEFLOAT}, {"Number", "parseInt", NF_PARSEINT},
-    {"$str", "charAt", NF_S_CHARAT}, {"$str", "charCodeAt", NF_S_CHARCODE}, {"$str", "indexOf", NF_S_INDEXOF},
+    {"$str", "at", NF_S_AT}, {"$str", "charAt", NF_S_CHARAT}, {"$str", "charCodeAt", NF_S_CHARCODE}, {"$str", "indexOf", NF_S_INDEXOF},
     {"$str", "lastIndexOf", NF_S_LASTINDEXOF}, {"$str", "slice", NF_S_SLICE}, {"$str", "substring", NF_S_SUBSTRING},
     {"$str", "substr", NF_S_SUBSTR}, {"$str", "toUpperCase", NF_S_UPPER}, {"$str", "toLowerCase", NF_S_LOWER},
     {"$str", "trim", NF_S_TRIM}, {"$str", "split", NF_S_SPLIT}, {"$str", "replace", NF_S_REPLACE},
@@ -1528,7 +1533,7 @@ static const natdef_t natdefs[] = {
     {"$str", "endsWith", NF_S_ENDS}, {"$str", "repeat", NF_S_REPEAT}, {"$str", "padStart", NF_S_PADSTART},
     {"$str", "padEnd", NF_S_PADEND}, {"$str", "concat", NF_S_CONCAT}, {"$str", "toString", NF_TOSTRING},
     {"$num", "toString", NF_TOSTRING}, {"$num", "toFixed", NF_TOFIXED},
-    {"$arr", "push", NF_A_PUSH}, {"$arr", "pop", NF_A_POP}, {"$arr", "shift", NF_A_SHIFT}, {"$arr", "unshift", NF_A_UNSHIFT},
+    {"$arr", "at", NF_A_AT}, {"$arr", "push", NF_A_PUSH}, {"$arr", "pop", NF_A_POP}, {"$arr", "shift", NF_A_SHIFT}, {"$arr", "unshift", NF_A_UNSHIFT},
     {"$arr", "join", NF_A_JOIN}, {"$arr", "slice", NF_A_SLICE}, {"$arr", "splice", NF_A_SPLICE}, {"$arr", "reverse", NF_A_REVERSE},
     {"$arr", "forEach", NF_A_FOREACH}, {"$arr", "map", NF_A_MAP}, {"$arr", "filter", NF_A_FILTER}, {"$arr", "concat", NF_A_CONCAT},
     {"$arr", "sort", NF_A_SORT}, {"$arr", "find", NF_A_FIND}, {"$arr", "findIndex", NF_A_FINDINDEX}, {"$arr", "some", NF_A_SOME},
@@ -1546,8 +1551,9 @@ static const natdef_t natdefs[] = {
     {"$doc", "getElementById", NF_D_BYID}, {"$doc", "querySelector", NF_E_QS}, {"$doc", "querySelectorAll", NF_E_QSA},
     {"$doc", "createElement", NF_D_CREATE}, {"$doc", "createTextNode", NF_D_CREATETEXT},
     {"$doc", "getElementsByClassName", NF_E_BYCLASS}, {"$doc", "getElementsByTagName", NF_E_BYTAG},
-    {"$doc", "addEventListener", NF_E_ADDLISTENER}, {"$doc", "write", NF_D_WRITE},
-    {"$win", "addEventListener", NF_E_ADDLISTENER}, {"$win", "removeEventListener", NF_E_NOOP},
+    {"$doc", "removeEventListener", NF_E_RMLISTENER}, {"$doc", "addEventListener", NF_E_ADDLISTENER}, {"$doc", "write", NF_D_WRITE},
+    {"$win", "addEventListener", NF_E_ADDLISTENER}, {"$win", "removeEventListener", NF_E_RMLISTENER},
+    {"$style", "setProperty", NF_STYLE_SET}, {"$style", "getPropertyValue", NF_STYLE_GET}, {"$style", "removeProperty", NF_STYLE_REMOVE},
     {"$cl", "add", NF_CL_ADD}, {"$cl", "remove", NF_CL_REMOVE}, {"$cl", "toggle", NF_CL_TOGGLE}, {"$cl", "contains", NF_CL_CONTAINS},
     {"$ev", "preventDefault", NF_EV_PREVENT}, {"$ev", "stopPropagation", NF_EV_STOP},
     {"$store", "getItem", NF_ST_GET}, {"$store", "setItem", NF_ST_SET}, {"$store", "removeItem", NF_ST_REMOVE}, {"$store", "clear", NF_ST_CLEAR},
@@ -1588,7 +1594,8 @@ static int ev_from_name(const char *t) {
     if (w_eq(t, "change")) return WEV_CHANGE;
     if (w_eq(t, "keydown") || w_eq(t, "keyup") || w_eq(t, "keypress")) return WEV_KEYDOWN;
     if (w_eq(t, "submit")) return WEV_SUBMIT;
-    if (w_eq(t, "load") || w_eq(t, "DOMContentLoaded")) return WEV_LOAD;
+    if (w_eq(t, "load")) return WEV_LOAD;
+    if (w_eq(t, "DOMContentLoaded")) return WEV_DOMREADY;
     if (w_eq(t, "focus")) return WEV_FOCUS;
     if (w_eq(t, "blur")) return WEV_BLUR;
     return 0;
@@ -1603,13 +1610,18 @@ static const char *ev_attr(int ev) {
     return "";
 }
 
-static void add_listener(jsrt *rt, wnode *n, int type, jsobj *fn) {
+static void add_listener_to(jsrt *rt, wlistener **pp, int type, jsobj *fn) {
+    if (!fn || (fn->cls != OC_FUNC && fn->cls != OC_NATIVE)) return;
+    for (wlistener *x=*pp;x;x=x->next) if (x->fn==fn && x->type==type) return;
     wlistener *l = (wlistener *)JA(rt, sizeof(wlistener));
     if (!l) return;
     l->type = type; l->fn = fn;
-    wlistener **pp = n ? &n->listeners : &rt->doc_listeners;
     while (*pp) pp = &(*pp)->next;
     *pp = l;
+}
+
+static void add_listener(jsrt *rt, wnode *n, int type, jsobj *fn) {
+    add_listener_to(rt, n ? &n->listeners : &rt->doc_listeners, type, fn);
 }
 
 int js_has_handler(wnode *n) {
@@ -1630,12 +1642,35 @@ static const char *camel_to_kebab(jsrt *rt, const char *s) {
 }
 
 static void style_set(jsrt *rt, wnode *n, const char *prop, const char *val) {
-    const char *old = dom_attr(n, "style");
-    const char *k = camel_to_kebab(rt, prop);
-    const char *nw = concat2(rt, old ? old : "", old && old[0] ? ";" : "");
-    nw = concat2(rt, nw, k); nw = concat2(rt, nw, ":"); nw = concat2(rt, nw, val);
-    dom_set_attr(rt->pg, n, "style", nw);
-    dirty(rt);
+    const char *old = dom_attr(n, "style"); if (!old) old="";
+    const char *k = camel_to_kebab(rt,prop);
+    int l=w_len(old), kl=w_len(k), vl=w_len(val);
+    char *out=(char*)web_raw_alloc((uint32_t)l+kl+vl+4);
+    if (!out) return;
+    int i=0,o=0;
+    while(i<l) {
+        int a=i, dep=0; char q=0;
+        while(i<l) {
+            char c=old[i];
+            if(q) { if(c==92 && i+1<l) i++; else if(c==q) q=0; }
+            else if(c=='"' || c==39) q=c;
+            else if(c=='(') dep++;
+            else if(c==')' && dep) dep--;
+            else if(c==';' && !dep) break;
+            i++;
+        }
+        int e=i; if(i<l) i++;
+        int x=a; while(x<e && w_isspace(old[x])) x++;
+        int y=x; while(y<e && old[y]!=':') y++;
+        int end=y; while(end>x && w_isspace(old[end-1])) end--;
+        if (y<e && end-x==kl && w_neq(old+x,k,kl)) continue;
+        for(int j=a;j<e;j++) out[o++]=old[j];
+        if(e>a) out[o++]=';';
+    }
+    if(vl) { for(int j=0;j<kl;j++) out[o++]=k[j]; out[o++]=':'; for(int j=0;j<vl;j++) out[o++]=val[j]; }
+    out[o]=0;
+    if (!w_eq(old,out)) { dom_set_attr(rt->pg,n,"style",out); dirty(rt); }
+    web_raw_free(out);
 }
 
 static const char *style_get(jsrt *rt, wnode *n, const char *prop) {
@@ -1866,7 +1901,7 @@ static jsval get_prop(jsrt *rt, jsval ov, const char *name) {
         if (w_eq(name, "documentElement")) return wrap_node(rt, pg->html);
         if (w_eq(name, "title")) return mk_str(pg->title ? pg->title : "");
         if (w_eq(name, "location")) return mk_obj(rt->location);
-        if (w_eq(name, "readyState")) return mk_str("complete");
+        if (w_eq(name, "readyState")) return mk_str(rt->ready==2 ? "complete" : rt->ready==1 ? "interactive" : "loading");
         if (w_eq(name, "cookie")) return mk_str(rt->cookie ? rt->cookie : "");
         if (w_eq(name, "URL")) return mk_str(pg->url);
         if (w_eq(name, "activeElement")) return pg->focus ? wrap_node(rt, pg->focus) : wrap_node(rt, pg->body);
@@ -1878,12 +1913,13 @@ static jsval get_prop(jsrt *rt, jsval ov, const char *name) {
         if (w_eq(name, "location")) return mk_obj(rt->location);
         if (w_eq(name, "window") || w_eq(name, "self") || w_eq(name, "globalThis")) return ov;
         if (w_eq(name, "innerWidth")) return mk_num(pg->layout_w);
-        if (w_eq(name, "innerHeight")) return mk_num(600);
+        if (w_eq(name, "innerHeight")) return mk_num(pg->viewport_h);
+        if (w_eq(name, "devicePixelRatio")) return mk_num(1);
         if (w_eq(name, "localStorage") || w_eq(name, "sessionStorage")) return mk_obj(rt->storage);
         { jsval m = method_lookup(rt, "$win", name); if (m.t != JT_UNDEF) return m; }
         jsvar *v = scope_find(rt->global, name);
         return v ? v->v : UNDEF; }
-    case OC_STYLE: { const char *s = style_get(rt, o->node, name); return mk_str(s); }
+    case OC_STYLE: { jsval m=method_lookup(rt,"$style",name); if (m.t!=JT_UNDEF) return m; const char *s = style_get(rt, o->node, name); return mk_str(s); }
     case OC_DATASET: {
         const char *k = camel_to_kebab(rt, name);
         const char *an = concat2(rt, "data-", k);
@@ -1932,7 +1968,7 @@ static void set_prop(jsrt *rt, jsval ov, const char *name, jsval v) {
         if (w_nieq(name, "on", 2) && ev_from_name(name + 2) && v.t == JT_OBJ) { add_listener(rt, 0, ev_from_name(name + 2), v.u.o); return; }
         break;
     case OC_WINDOW:
-        if (w_nieq(name, "on", 2) && ev_from_name(name + 2) && v.t == JT_OBJ) { add_listener(rt, 0, ev_from_name(name + 2), v.u.o); return; }
+        if (w_nieq(name, "on", 2) && ev_from_name(name + 2) && v.t == JT_OBJ) { add_listener_to(rt, &rt->win_listeners, ev_from_name(name + 2), v.u.o); return; }
         if (w_eq(name, "location")) { w_scopy(rt->pg->nav_url, sizeof rt->pg->nav_url, to_str(rt, v)); rt->pg->nav_pending = 1; return; }
         scope_def(rt, rt->global, wa_dup(&rt->pg->js, name, -1), v);
         return;
@@ -2811,6 +2847,40 @@ static jsval jp_value(jp_t *p) {
 static jsval call_native(jsrt *rt, int id, jsval this_, jsval *args, int na) {
     wpage *pg = rt->pg;
     switch (id) {
+    case NF_MICRO:
+        if (ARG(0).t!=JT_OBJ || (ARG(0).u.o->cls!=OC_FUNC && ARG(0).u.o->cls!=OC_NATIVE))
+            return throw_err(rt,"TypeError","queueMicrotask needs a function");
+        if(rt->micro_len>=128) return throw_err(rt,"RangeError","microtask queue full");
+        rt->micro[(rt->micro_head+rt->micro_len++)%128]=ARG(0).u.o;
+        return UNDEF;
+    case NF_MATCHMEDIA: {
+        const char *q=to_str(rt,ARG(0)); jsobj *o=new_obj(rt,OC_PLAIN); if(!o) return UNDEF;
+        put_prop(rt,o,"media",mk_str(q)); put_prop(rt,o,"matches",mk_bool(css_media_matches(pg,q)));
+        return mk_obj(o); }
+    case NF_COMPUTED: {
+        if(ARG(0).t!=JT_OBJ || ARG(0).u.o->cls!=OC_DOM) return throw_err(rt,"TypeError","getComputedStyle needs an element");
+        wpage_relayout_if_needed(pg,pg->layout_w);
+        wnode *n=ARG(0).u.o->node; jsobj *o=new_obj(rt,OC_PLAIN); if(!o) return UNDEF;
+        const char *disp[]={"inline","block","none","inline-block","list-item","flex","grid","table","table-row","table-cell","table-row-group"};
+        char t[40];
+        put_prop(rt,o,"display",mk_str(disp[n->st.display<11?n->st.display:0]));
+        w_itoa(n->bw_,t); w_scat(t,sizeof t,"px"); put_prop(rt,o,"width",mk_str(dup_n(rt,t,-1)));
+        w_itoa(n->bh_,t); w_scat(t,sizeof t,"px"); put_prop(rt,o,"height",mk_str(dup_n(rt,t,-1)));
+        w_itoa(n->st.font_px,t); w_scat(t,sizeof t,"px"); put_prop(rt,o,"fontSize",mk_str(dup_n(rt,t,-1)));
+        const char *hex="0123456789abcdef"; t[0]='#'; for(int i=0;i<6;i++) t[i+1]=hex[(n->st.color>>(20-i*4))&15]; t[7]=0;
+        put_prop(rt,o,"color",mk_str(dup_n(rt,t,-1)));
+        return mk_obj(o); }
+    case NF_STYLE_SET: case NF_STYLE_GET: case NF_STYLE_REMOVE: {
+        if(this_.t!=JT_OBJ || this_.u.o->cls!=OC_STYLE) return UNDEF;
+        const char *name=to_str(rt,ARG(0)); wnode *n=this_.u.o->node;
+        if(id==NF_STYLE_GET) return mk_str(style_get(rt,n,name));
+        const char *old=id==NF_STYLE_REMOVE?style_get(rt,n,name):"";
+        style_set(rt,n,name,id==NF_STYLE_REMOVE?"":to_str(rt,ARG(1)));
+        return id==NF_STYLE_REMOVE?mk_str(old):UNDEF; }
+    case NF_A_AT: case NF_S_AT: {
+        int n=id==NF_A_AT?this_.u.o->len:w_len(this_.u.s), i=to_num(rt,ARG(0));
+        if(i<0) i+=n; if(i<0 || i>=n) return UNDEF;
+        return id==NF_A_AT?this_.u.o->arr[i]:mk_str(dup_n(rt,this_.u.s+i,1)); }
     case NF_ALERT: if (pg->host && pg->host->alert) pg->host->alert(pg->host->user, to_str(rt, ARG(0))); return UNDEF;
     case NF_CONFIRM: return mk_bool(1);
     case NF_PROMPT: return mk_str("");
@@ -3062,7 +3132,8 @@ static jsval call_native(jsrt *rt, int id, jsval this_, jsval *args, int na) {
     case NF_E_APPEND: { if (this_.t != JT_OBJ || this_.u.o->cls != OC_DOM) return UNDEF;
         for (int i = 0; i < na; i++) { wnode *c = 0; if (args[i].t == JT_OBJ && args[i].u.o->cls == OC_DOM) c = args[i].u.o->node; else if (args[i].t == JT_STR) c = dom_new_text(pg, args[i].u.s); if (c) dom_append(this_.u.o->node, c); }
         dirty(rt); return ARG(0); }
-    case NF_E_INSERTBEFORE: { if (this_.t != JT_OBJ || ARG(0).t != JT_OBJ) return UNDEF; wnode *p = this_.u.o->node, *c = args[0].u.o->node, *ref = (ARG(1).t == JT_OBJ) ? args[1].u.o->node : 0;
+    case NF_E_INSERTBEFORE: { if (this_.t != JT_OBJ || this_.u.o->cls!=OC_DOM || ARG(0).t != JT_OBJ || ARG(0).u.o->cls!=OC_DOM) return UNDEF; wnode *p = this_.u.o->node, *c = args[0].u.o->node, *ref = (ARG(1).t == JT_OBJ && ARG(1).u.o->cls==OC_DOM) ? args[1].u.o->node : 0;
+        if (c==ref) return ARG(0); for(wnode *a=p;a;a=a->parent) if(a==c) return throw_err(rt,"HierarchyRequestError","cyclic DOM");
         dom_remove(c); if (!ref || ref->parent != p) dom_append(p, c); else { c->parent = p; c->next = ref; c->prev = ref->prev; if (ref->prev) ref->prev->next = c; else p->first = c; ref->prev = c; }
         dirty(rt); return args[0]; }
     case NF_E_REMOVECHILD: { if (ARG(0).t == JT_OBJ && args[0].u.o->cls == OC_DOM) dom_remove(args[0].u.o->node); dirty(rt); return ARG(0); }
@@ -3075,12 +3146,18 @@ static jsval call_native(jsrt *rt, int id, jsval this_, jsval *args, int na) {
         int ev_ = ev_from_name(to_str(rt, ARG(0)));
         if (!ev_ || ARG(1).t != JT_OBJ) return UNDEF;
         wnode *n = (this_.t == JT_OBJ && this_.u.o->cls == OC_DOM) ? this_.u.o->node : 0;
-        add_listener(rt, n, ev_, args[1].u.o);
+        if (this_.t==JT_OBJ && this_.u.o->cls==OC_WINDOW) add_listener_to(rt,&rt->win_listeners,ev_,args[1].u.o);
+        else add_listener(rt, n, ev_, args[1].u.o);
         dirty(rt); return UNDEF; }
-    case NF_E_RMLISTENER: return UNDEF;
+    case NF_E_RMLISTENER: {
+        if(this_.t!=JT_OBJ || ARG(1).t!=JT_OBJ) return UNDEF;
+        int ev_=ev_from_name(to_str(rt,ARG(0))); jsobj *o=this_.u.o;
+        wlistener **pp=o->cls==OC_DOM?&o->node->listeners:o->cls==OC_WINDOW?&rt->win_listeners:&rt->doc_listeners;
+        while(*pp) { if((*pp)->type==ev_ && (*pp)->fn==ARG(1).u.o) { *pp=(*pp)->next; break; } pp=&(*pp)->next; }
+        return UNDEF; }
     case NF_E_QS: case NF_E_QSA: case NF_E_BYCLASS: case NF_E_BYTAG: {
         wnode *root = (this_.t == JT_OBJ && this_.u.o->cls == OC_DOM) ? this_.u.o->node : pg->body;
-        if (root == pg->body && this_.t == JT_OBJ && this_.u.o->cls == OC_DOC) root = pg->html;
+        if (this_.t == JT_OBJ && this_.u.o->cls == OC_DOC) root = pg->root;
         const char *sel = to_str(rt, ARG(0));
         return nodes_array(rt, root, sel, id == NF_E_BYCLASS ? 1 : id == NF_E_BYTAG ? 2 : 0, id == NF_E_QS); }
     case NF_E_FOCUS: { if (this_.t == JT_OBJ && this_.u.o->cls == OC_DOM) { pg->focus = this_.u.o->node; pg->focus->caret = w_len(dom_attr(pg->focus, "value") ? dom_attr(pg->focus, "value") : ""); dirty(rt); } return UNDEF; }
@@ -3112,7 +3189,7 @@ static jsval call_native(jsrt *rt, int id, jsval this_, jsval *args, int na) {
         for (int i = 0; i < na; i++) class_edit(rt, this_.u.o->node, to_str(rt, args[i]), id == NF_CL_ADD ? 0 : id == NF_CL_REMOVE ? 1 : 2);
         return id == NF_CL_TOGGLE ? mk_bool(dom_has_class(this_.u.o->node, to_str(rt, ARG(0)))) : UNDEF; }
     case NF_CL_CONTAINS: return mk_bool(this_.t == JT_OBJ && dom_has_class(this_.u.o->node, to_str(rt, ARG(0))));
-    case NF_EV_PREVENT: rt->prevented = 1; return UNDEF;
+    case NF_EV_PREVENT: rt->prevented = 1; if(this_.t==JT_OBJ) put_prop(rt,this_.u.o,"defaultPrevented",mk_bool(1)); return UNDEF;
     case NF_EV_STOP: rt->stopped = 1; return UNDEF;
     case NF_ST_GET: { jsprop *p = this_.t == JT_OBJ ? find_prop(this_.u.o, to_str(rt, ARG(0))) : 0; return p ? p->v : mk_null(); }
     case NF_ST_SET: if (this_.t == JT_OBJ) put_prop(rt, this_.u.o, to_str(rt, ARG(0)), mk_str(to_str(rt, ARG(1)))); return UNDEF;
@@ -3140,6 +3217,59 @@ static void report_exc(jsrt *rt, const char *where) {
     rt->has_exc = 0; rt->exc = UNDEF;
 }
 
+static const char promise_bootstrap[] =
+    "(function(){\n"
+    "function Promise(executor) {\n"
+    "  if(typeof executor !== \"function\") throw new TypeError(\"Promise executor\");\n"
+    "  var state=0, value, jobs=[], self=this, locked=false;\n"
+    "  function finish(s,v) {\n"
+    "    if(state) return;\n"
+    "    state=s; value=v;\n"
+    "    var list=jobs; jobs=[];\n"
+    "    list.forEach(function(job){queueMicrotask(job);});\n"
+    "  }\n"
+    "  function adopt(v) {\n"
+    "    if(v===self){finish(2,new TypeError(\"Promise cycle\"));return;}\n"
+    "    if(v!==null && (typeof v===\"object\" || typeof v===\"function\")) {\n"
+    "      try {\n"
+    "        var then=v.then;\n"
+    "        if(typeof then===\"function\"){\n"
+    "          queueMicrotask(function(){\n"
+    "            var once=false;\n"
+    "            try{then.call(v,function(x){if(!once){once=true;adopt(x);}},function(e){if(!once){once=true;finish(2,e);}});}\n"
+    "            catch(e){if(!once){once=true;finish(2,e);}}\n"
+    "          });return;\n"
+    "        }\n"
+    "      } catch(e){finish(2,e);return;}\n"
+    "    }\n"
+    "    finish(1,v);\n"
+    "  }\n"
+    "  function resolve(v){if(!locked){locked=true;adopt(v);}}\n"
+    "  function reject(v){if(!locked){locked=true;finish(2,v);}}\n"
+    "  this.then=function(ok,bad){\n"
+    "    return new Promise(function(res,rej){\n"
+    "      function job(){\n"
+    "        try{\n"
+    "          var fn=state===1?ok:bad;\n"
+    "          if(typeof fn===\"function\")res(fn(value));\n"
+    "          else if(state===1)res(value);\n"
+    "          else rej(value);\n"
+    "        }catch(e){rej(e);}\n"
+    "      }\n"
+    "      if(state)queueMicrotask(job);else jobs.push(job);\n"
+    "    });\n"
+    "  };\n"
+    "  this.catch=function(bad){return self.then(undefined,bad);};\n"
+    "  this.finally=function(fn){if(typeof fn!==\"function\")return self.then(fn,fn);return self.then(function(v){return Promise.resolve(fn()).then(function(){return v;});},function(e){return Promise.resolve(fn()).then(function(){throw e;});});};\n"
+    "  try{executor(resolve,reject);}catch(e){reject(e);}\n"
+    "}\n"
+    "Promise.resolve=function(v){return new Promise(function(res){res(v);});};\n"
+    "Promise.reject=function(v){return new Promise(function(res,rej){rej(v);});};\n"
+    "Promise.all=function(list){return new Promise(function(res,rej){var out=[],left=list.length;if(!left){res(out);return;}list.forEach(function(v,i){Promise.resolve(v).then(function(x){out[i]=x;left--;if(!left)res(out);},rej);});});};\n"
+    "Promise.race=function(list){return new Promise(function(res,rej){list.forEach(function(v){Promise.resolve(v).then(res,rej);});});};\n"
+    "window.Promise=Promise;\n"
+    "})();\n";
+
 void js_init(wpage *pg) {
     if (web_fpu_init) web_fpu_init();
     jsrt *rt = (jsrt *)web_raw_alloc(sizeof(jsrt));
@@ -3155,6 +3285,9 @@ void js_init(wpage *pg) {
     rt->storage = new_obj(rt, OC_STORAGE);
     if (!rt->global || !rt->window || !rt->document || !rt->location || !rt->storage) return;
     rt->global->this_ = mk_obj(rt->window);
+    scope_def(rt, rt->global, "window", mk_obj(rt->window));
+    scope_def(rt, rt->global, "self", mk_obj(rt->window));
+    scope_def(rt, rt->global, "globalThis", mk_obj(rt->window));
     scope_def(rt, rt->global, "document", mk_obj(rt->document));
     scope_def(rt, rt->global, "location", mk_obj(rt->location));
     scope_def(rt, rt->global, "localStorage", mk_obj(rt->storage));
@@ -3207,10 +3340,23 @@ void js_init(wpage *pg) {
         put_prop(rt, n, "NEGATIVE_INFINITY", mk_dbl(-d_inf()));
         put_prop(rt, n, "NaN", mk_dbl(d_nan()));
       } }
+    js_run_script(pg,promise_bootstrap,"Promise bootstrap");
 }
 
 void js_free(wpage *pg) {
     if (pg->rt) { web_raw_free(pg->rt); pg->rt = 0; }
+}
+
+static void drain_micro(jsrt *rt) {
+    if(rt->draining) return;
+    rt->draining=1;
+    for(int i=0;i<256 && rt->micro_len;i++) {
+        jsobj *fn=rt->micro[rt->micro_head]; rt->micro_head=(rt->micro_head+1)%128; rt->micro_len--;
+        rt->steps=rt->depth=rt->has_exc=0;
+        call_val(rt,mk_obj(fn),UNDEF,0,0);
+        if(rt->has_exc) report_exc(rt,"microtask");
+    }
+    rt->draining=0;
 }
 
 void js_run_script(wpage *pg, const char *src, const char *where) {
@@ -3223,6 +3369,7 @@ void js_run_script(wpage *pg, const char *src, const char *where) {
     hoist(rt, prog->a, rt->global);
     exec_list(rt, prog->a, rt->global);
     if (rt->has_exc) report_exc(rt, where);
+    drain_micro(rt);
     dirty(rt);
 }
 
@@ -3230,9 +3377,10 @@ static jsval make_event(jsrt *rt, wnode *target, int ev_, int key) {
     jsobj *e = new_obj(rt, OC_EVENT);
     if (!e) return UNDEF;
     const char *tn = ev_ == WEV_CLICK ? "click" : ev_ == WEV_INPUT ? "input" : ev_ == WEV_CHANGE ? "change" : ev_ == WEV_KEYDOWN ? "keydown" :
-                     ev_ == WEV_SUBMIT ? "submit" : ev_ == WEV_LOAD ? "load" : ev_ == WEV_FOCUS ? "focus" : "blur";
+                     ev_ == WEV_SUBMIT ? "submit" : ev_ == WEV_LOAD ? "load" : ev_ == WEV_DOMREADY ? "DOMContentLoaded" : ev_ == WEV_FOCUS ? "focus" : "blur";
     put_prop(rt, e, "type", mk_str(tn));
     put_prop(rt, e, "target", target ? wrap_node(rt, target) : mk_null());
+    put_prop(rt,e,"defaultPrevented",mk_bool(0));
     if (ev_ == WEV_KEYDOWN || ev_ == WEV_INPUT) {
         const char *k;
         switch (key) {
@@ -3248,6 +3396,7 @@ static jsval make_event(jsrt *rt, wnode *target, int ev_, int key) {
 }
 
 static void run_one(jsrt *rt, jsval fn, jsval this_, jsval evo) {
+    if(evo.t==JT_OBJ) put_prop(rt,evo.u.o,"currentTarget",this_);
     call_val(rt, fn, this_, &evo, 1);
     if (rt->has_exc) report_exc(rt, "event");
 }
@@ -3279,8 +3428,11 @@ void js_run_handlers(wpage *pg, wnode *target, int ev_, int key) {
             if (l->type == ev_) run_one(rt, mk_obj(l->fn), wrap_node(rt, n), evo);
     }
     if (!rt->stopped && (ev_ == WEV_CLICK || ev_ == WEV_KEYDOWN || ev_ == WEV_INPUT || ev_ == WEV_CHANGE || ev_ == WEV_SUBMIT))
-        for (wlistener *l = rt->doc_listeners; l; l = l->next)
+        for (wlistener *l = rt->doc_listeners; l && !rt->stopped; l = l->next)
             if (l->type == ev_) run_one(rt, mk_obj(l->fn), mk_obj(rt->document), evo);
+    for(wlistener *l=rt->win_listeners;l && !rt->stopped;l=l->next)
+        if(l->type==ev_) run_one(rt,mk_obj(l->fn),mk_obj(rt->window),evo);
+    drain_micro(rt);
     dirty(rt);
 }
 
@@ -3290,16 +3442,25 @@ void js_fire_load(wpage *pg) {
     jsrt *rt = RT(pg);
     if (!rt || !rt->global) return;
     rt->steps = 0; rt->depth = 0; rt->has_exc = 0;
-    jsval evo = make_event(rt, 0, WEV_LOAD, 0);
-    for (wlistener *l = rt->doc_listeners; l; l = l->next)
-        if (l->type == WEV_LOAD) run_one(rt, mk_obj(l->fn), mk_obj(rt->window), evo);
-    if (pg->body && dom_attr(pg->body, "onload")) run_attr_handler(rt, pg->body, WEV_LOAD, evo);
+    rt->ready=1;
+    jsval evo=make_event(rt,0,WEV_DOMREADY,0);
+    if(evo.t==JT_OBJ) put_prop(rt,evo.u.o,"target",mk_obj(rt->document));
+    for(wlistener *l=rt->doc_listeners;l;l=l->next) if(l->type==WEV_DOMREADY) run_one(rt,mk_obj(l->fn),mk_obj(rt->document),evo);
+    for(wlistener *l=rt->win_listeners;l;l=l->next) if(l->type==WEV_DOMREADY) run_one(rt,mk_obj(l->fn),mk_obj(rt->window),evo);
+    drain_micro(rt);
+    rt->ready=2;
+    evo=make_event(rt,0,WEV_LOAD,0);
+    if(evo.t==JT_OBJ) put_prop(rt,evo.u.o,"target",mk_obj(rt->document));
+    for(wlistener *l=rt->win_listeners;l;l=l->next) if(l->type==WEV_LOAD) run_one(rt,mk_obj(l->fn),mk_obj(rt->window),evo);
+    if(pg->body && dom_attr(pg->body,"onload")) run_attr_handler(rt,pg->body,WEV_LOAD,evo);
+    drain_micro(rt);
     dirty(rt);
 }
 
 void js_tick_timers(wpage *pg) {
     jsrt *rt = RT(pg);
     if (!rt || !rt->global || !pg->host || !pg->host->now_ms) return;
+    drain_micro(rt);
     uint32_t now = pg->host->now_ms(pg->host->user);
     for (int i = 0; i < WEB_TIMERS; i++) {
         wtimer *t = &pg->timers[i];
@@ -3309,6 +3470,7 @@ void js_tick_timers(wpage *pg) {
         rt->steps = 0; rt->depth = 0; rt->has_exc = 0;
         call_val(rt, mk_obj(fn), UNDEF, 0, 0);
         if (rt->has_exc) { report_exc(rt, "timer"); t->used = 0; }
+        drain_micro(rt);
         dirty(rt);
         if (pg->nav_pending) return;
     }
