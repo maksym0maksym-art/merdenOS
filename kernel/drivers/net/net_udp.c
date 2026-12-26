@@ -8,8 +8,8 @@
 
 #include "net.h"
 #include "netdev.h"
-#include "../../../headers/klog.h"
-#include "../../../headers/schluder.h"
+#include "../../headers/klog.h"
+#include "../../headers/schluder.h"
 
 /* ---------- утиліти ---------- */
 

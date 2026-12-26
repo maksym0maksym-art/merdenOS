@@ -10,10 +10,10 @@
  */
 
 #include <stdint.h>
-#include "../../../headers/net_tls.h"
+#include "../../headers/net_tls.h"
 
 #ifndef TLS_ALLOC                      /* у ядрі — kmalloc/kfree; у хост-тестах задаються з командного рядка */
-#include "../../../headers/memory.h"
+#include "../../headers/memory.h"
 #define TLS_ALLOC(n) kmalloc(n)
 #define TLS_FREE(p)  kfree(p)
 #endif

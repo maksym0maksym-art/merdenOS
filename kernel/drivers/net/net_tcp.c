@@ -15,9 +15,9 @@
 
 #include "net.h"
 #include "netdev.h"
-#include "../../../headers/klog.h"
-#include "../../../headers/schluder.h"
-#include "../../../headers/memory.h"
+#include "../../headers/klog.h"
+#include "../../headers/schluder.h"
+#include "../../headers/memory.h"
 
 #define TCP_MAX_CONN 4
 #define TCP_RXBUF    32768u                  /* степінь двійки: індекс кільця — через маску */

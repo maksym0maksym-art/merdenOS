@@ -2,9 +2,9 @@
 #include <stddef.h>
 
 #include "net.h"
-#include "../../../headers/net_tls.h"
-#include "../../../headers/klog.h"
-#include "../../../headers/schluder.h"
+#include "../../headers/net_tls.h"
+#include "../../headers/klog.h"
+#include "../../headers/schluder.h"
 
 /* поточний етап запиту — його показує браузер у рядку статусу */
 const char *volatile net_http_stage = "";

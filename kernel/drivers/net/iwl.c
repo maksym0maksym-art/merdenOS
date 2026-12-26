@@ -9,9 +9,9 @@
  * come in later phases - see the plan in INTEGRATE.txt. */
 #include <stdint.h>
 #include "wifi.h"
-#include "../../../headers/PCI.h"
-#include "../../../headers/klog.h"
-#include "../../../headers/i2c_dw.h"
+#include "../../headers/PCI.h"
+#include "../../headers/klog.h"
+#include "../../headers/i2c_dw.h"
 
 #define CSR_HW_IF_CONFIG   0x000
 #define CSR_GP_CNTRL       0x024

@@ -9,10 +9,10 @@
 #include "net.h"
 #include "netdev.h"
 #include "e1000.h"
-#include "../../../headers/net_crypto.h"
-#include "../../../headers/klog.h"
-#include "../../../headers/schluder.h"
-#include "../../../headers/i2c_dw.h"          /* i2c_now / i2c_cycles_per_ms: TSC для RTT */
+#include "../../headers/net_crypto.h"
+#include "../../headers/klog.h"
+#include "../../headers/schluder.h"
+#include "../../headers/i2c_dw.h"          /* i2c_now / i2c_cycles_per_ms: TSC для RTT */
 
 #define ETH_HDR      14
 #define ETH_P_IP     0x0800

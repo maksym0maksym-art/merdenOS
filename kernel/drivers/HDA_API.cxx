@@ -1,6 +1,6 @@
 
 #include "../headers/hda.h"
-#include ".../headers/hda.hxx"
+#include "../headers/hda.hxx"
 
 using Merden::Audio::HDA;
 

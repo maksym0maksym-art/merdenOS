@@ -1,6 +1,6 @@
 
 #include <stdint.h>
-#include "../../../headers/net_crypto.h"
+#include "../../headers/net_crypto.h"
 
 /* ---------- утиліти (без memcpy/memset з libc) ---------- */
 

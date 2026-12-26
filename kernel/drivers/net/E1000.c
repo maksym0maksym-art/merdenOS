@@ -3,9 +3,9 @@
 
 #include "netdev.h"
 #include "e1000.h"
-#include "../../../headers/PCI.h"
-#include "../../../headers/memory.h"
-#include "../../../headers/klog.h"
+#include "../../headers/PCI.h"
+#include "../../headers/memory.h"
+#include "../../headers/klog.h"
 
 #define REG_CTRL    0x0000
 #define REG_STATUS  0x0008

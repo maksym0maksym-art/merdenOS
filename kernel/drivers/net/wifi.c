@@ -2,8 +2,8 @@
 #include <stdint.h>
 #include "wifi.h"
 #include "net.h"
-#include "../../../headers/PCI.h"
-#include "../../../headers/bootmod.h"
+#include "../../headers/PCI.h"
+#include "../../headers/bootmod.h"
 
 static wifi_driver_t *drv;
 static wifi_ap_t aps[WIFI_MAX_AP];
