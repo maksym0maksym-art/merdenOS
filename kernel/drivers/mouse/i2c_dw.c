@@ -6,7 +6,7 @@
 #define t_printf klog_rawf   /* лог іде в журнал ядра: видно в dmesg і потрапляє в savelog */
 
 #ifndef I2C_HOST_TEST
-#include "../../../headers/ports.h"
+#include "../../headers/ports.h"
 #endif
 
 /* ---- регістри DesignWare ---- */

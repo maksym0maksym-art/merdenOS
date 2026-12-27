@@ -1,6 +1,6 @@
-#include "../../headers/vga.h"
-#include "../../headers/system.h"
-#include "../../headers/kernel-panic.h"
+#include "../headers/vga.h"
+#include "../headers/system.h"
+#include "../headers/kernel-panic.h"
 
 
 #define STR_BITS(str) ((sizeof(str) -1)* 8)
