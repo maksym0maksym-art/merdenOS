@@ -15,8 +15,8 @@
 #include <stdint.h>
 #include "gui.h"
 #include "theme.h"
-#include "../../kernel/code/drivers/net/net.h"
-#include "../../kernel/code/drivers/net/wifi.h"
+#include "../../kernel/drivers/net/net.h"
+#include "../../kernel/drivers/net/wifi.h"
 #include "../../kernel/headers/usb_net.h"
 #include "../../kernel/headers/usbfs.h"
 
