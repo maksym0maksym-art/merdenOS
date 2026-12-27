@@ -6,13 +6,13 @@
  */
 #include <stdint.h>
 #include <stddef.h>
-#include "../../headers/usermode.h"
-#include "../../headers/um_internal.h"
-#include "../../headers/memory.h"
-#include "../../headers/bootmod.h"
-#include "../../headers/ram_files.h"
-#include "../../headers/framebuffer.h"
-#include "../../../system/shell/graphic/console.h"
+#include "../headers/usermode.h"
+#include "../headers/um_internal.h"
+#include "../headers/memory.h"
+#include "../headers/bootmod.h"
+#include "../headers/ram_files.h"
+#include "../headers/framebuffer.h"
+#include "../../system/shell/graphic/console.h"
 
 /* вбудовані тестові ELF (uembed.c, згенеровано з tests/hello.c і tests/fault.c) */
 extern const uint8_t  um_hello_elf[];

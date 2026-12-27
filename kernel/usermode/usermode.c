@@ -9,9 +9,9 @@
  */
 #include <stdint.h>
 #include <stddef.h>
-#include "../../headers/usermode.h"
-#include "../../headers/um_internal.h"
-#include "../../../system/shell/graphic/console.h"
+#include "../headers/usermode.h"
+#include "../headers/um_internal.h"
+#include "../../system/shell/graphic/console.h"
 
 #define UM_KCODE   0x08
 #define UM_KDATA   0x10

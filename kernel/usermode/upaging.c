@@ -1,9 +1,9 @@
 /* Paging для користувацьких процесів. Див. розкладку в um_internal.h. */
 #include <stdint.h>
 #include <stddef.h>
-#include "../../headers/um_internal.h"
-#include "../../headers/PMM.h"
-#include "../../headers/memory.h"
+#include "../headers/um_internal.h"
+#include "../headers/PMM.h"
+#include "../headers/memory.h"
 
 extern char __kernel_end[];
 
