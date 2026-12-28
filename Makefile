@@ -40,7 +40,7 @@ all: grub-blobs wallpapers
 	gcc $(CFLAGS) -c kernel/drivers/gpu/BGA.c -o build/obj/bga.o
 	gcc $(CFLAGS) -c kernel/drivers/net/wifi.c -o build/obj/wifi.o
 	gcc $(OPT_CFLAGS) -c kernel/drivers/net/wifi_crypto.c -o build/obj/wifi_crypto.o
-	gcc $(OPT_CFLAGS) -c standarts_lib/stdio.c -o build/obj/stdio.o
+	gcc $(OPT_CFLAGS) -c stdlib/stdio.c -o build/obj/stdio.o
 	gcc $(CFLAGS) -c kernel/GDT/GDT.c -o build/obj/GDT.o
 	gcc $(CFLAGS) -c kernel/IDT/IDT.c -o build/obj/IDT.o
 	gcc $(CFLAGS) -c kernel/system.c -o build/obj/system.o
