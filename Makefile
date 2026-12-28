@@ -40,7 +40,7 @@ all: grub-blobs wallpapers
 	gcc $(CFLAGS) -c kernel/drivers/gpu/BGA.c -o build/obj/bga.o
 	gcc $(CFLAGS) -c kernel/drivers/net/wifi.c -o build/obj/wifi.o
 	gcc $(OPT_CFLAGS) -c kernel/drivers/net/wifi_crypto.c -o build/obj/wifi_crypto.o
-	gcc $(OPT_CFLAGS) -c standarts_lib/stdio.c -o build/obj/stdio.o
+	gcc $(OPT_CFLAGS) -c stdlib/stdio.c -o build/obj/stdio.o
 	gcc $(CFLAGS) -c kernel/GDT/GDT.c -o build/obj/GDT.o
 	gcc $(CFLAGS) -c kernel/IDT/IDT.c -o build/obj/IDT.o
 	gcc $(CFLAGS) -c kernel/system.c -o build/obj/system.o
@@ -276,3 +276,35 @@ run:
 		-m 512M \
 		-cdrom build/MerdenOS.iso \
 		-boot d
+
+# ============================================================
+# TKlibcxx
+# ============================================================
+
+TKLIBCXX_DIR := libraries/TKlibcxx
+
+TKLIBCXX_CPPFLAGS := \
+    -I$(TKLIBCXX_DIR)/include \
+    -I$(TKLIBCXX_DIR) \
+    -I$(TKLIBCXX_DIR)/vector/include
+
+TKLIBCXX_CXXFLAGS := \
+    -m32 \
+    -std=c++20 \
+    -ffreestanding \
+    -fno-pie \
+    -fno-pic \
+    -fno-exceptions \
+    -fno-rtti \
+    -fno-stack-protector \
+    -nostdinc++
+
+TKLIBCXX_SOURCES := \
+    $(TKLIBCXX_DIR)/memory/src/new/newfns.cpp \
+    $(TKLIBCXX_DIR)/string/src/bits/char_traits.cpp
+
+TKLIBCXX_OBJECTS := \
+    build/obj/tk_newfns.o \
+    build/obj/tk_char_traits.o
+
+TKLIBCXX_LIBRARY := build/lib/libtkstdc++.a
