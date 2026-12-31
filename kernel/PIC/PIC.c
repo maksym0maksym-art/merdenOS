@@ -1,5 +1,5 @@
 //*імпорти 
-#include "drivers/io.h"
+#include "../drivers/io.h"
 #include "../headers/system.h"
 #include "../headers/PIC.h"
 

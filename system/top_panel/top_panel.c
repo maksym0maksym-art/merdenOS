@@ -1,8 +1,8 @@
 #include "../../kernel/headers/framebuffer.h"
 #include "../../kernel/headers/rtc.h"
-#include "../../standarts_lib/stdio.h"
+#include "../../stdlib/stdio.h"
 #include "../../kernel/headers/keyboard.h"
-#include "../../standarts_lib/string.h"
+#include "../../stdlib/string.h"
 
 #define CHAR_WIDTH 8
 #define CHAR_HEIGHT 18

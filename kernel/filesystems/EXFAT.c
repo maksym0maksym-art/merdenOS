@@ -1,7 +1,7 @@
 #include <stdint.h>
 #include "../headers/EXFAT.h"
 #ifdef FS_NAMES_CP1251
-#include "../../standarts_lib/charset.h"   /* імена в API — CP1251, на диску — UTF-16 */
+#include "../../stdlib/charset.h"   /* імена в API — CP1251, на диску — UTF-16 */
 #endif
 
 #define XF_EOC        0xFFFFFFFFu

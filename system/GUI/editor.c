@@ -4,7 +4,7 @@
 #include "../../kernel/headers/ram_files.h"
 #include "../../kernel/headers/usbfs.h"
 #include "syntax_c.h"
-#include "../../standarts_lib/charset.h"
+#include "../../stdlib/charset.h"
 
 #define ED_MAX    32767
 #define RAM_MAX   1023

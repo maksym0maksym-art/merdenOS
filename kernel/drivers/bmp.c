@@ -1,6 +1,6 @@
 #include "../headers/bmp.h"
 #include "../headers/framebuffer.h"
-#include "../../standarts_lib/stdio.h"
+#include "../../stdlib/stdio.h"
 
 static uint32_t read_u32(const uint8_t *p)
 {

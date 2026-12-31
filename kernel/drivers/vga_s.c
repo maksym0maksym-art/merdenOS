@@ -1,4 +1,4 @@
-#include "../../standarts_lib/stdio_s.h"
+#include "../../stdlib/stdio_s.h"
 #include "io.h"
 
 #define COM1 0x3F8
