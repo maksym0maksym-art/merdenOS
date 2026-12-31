@@ -114,8 +114,8 @@ all: grub-blobs wallpapers
 	gcc $(OPT_CFLAGS) -x c -c kernel/drivers/net/net_tcp.c  -o build/obj/net_tcp.o
 	gcc $(OPT_CFLAGS) -x c -c kernel/drivers/net/net_http.c -o build/obj/net_http.o
 	gcc $(FAST_CFLAGS) -c system/GUI/calc.c -o build/obj/calc.o 
-	gcc $(OPT_CFLAGS) -c MerdenLanguage/merden.c -o build/obj/merden.o 
-	gcc $(OPT_CFLAGS) -c Python/mpy.c -o build/obj/mpy.o
+	gcc $(OPT_CFLAGS) -c langs/MerdenLanguage/merden.c -o build/obj/merden.o
+	gcc $(OPT_CFLAGS) -c langs/Python/mpy.c -o build/obj/mpy.o
 	gcc $(OPT_CFLAGS) -c kernel/drivers/klog.c -o build/obj/klog.o
 	nasm -f elf32 kernel/boot/boot.asm -o build/obj/boot.elf
 	nasm -f elf32 kernel/IDT/IDT.asm -o build/obj/IDT_ASM.elf
