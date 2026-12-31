@@ -1,5 +1,5 @@
 #include <stdint.h>
-#include "../../standarts_lib/stdio.h"
+#include "../../stdlib/stdio.h"
 #include "../headers/vga.h"
 #include "io.h"
 #include "../headers/framebuffer.h"

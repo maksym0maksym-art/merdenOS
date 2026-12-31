@@ -1,5 +1,5 @@
 #include "../headers/ram_files.h"
-#include "../../standarts_lib/stdio.h"
+#include "../../stdlib/stdio.h"
 #include "../headers/kernel-panic.h"
 #include "../headers/vga.h"
 #include "../../system/shell/shell.h"

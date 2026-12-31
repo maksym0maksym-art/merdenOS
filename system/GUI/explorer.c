@@ -5,7 +5,7 @@
 #include "../../kernel/headers/ram_files.h"
 #include "../../kernel/headers/klog.h"
 #include "../../kernel/headers/memory.h"
-#include "../../standarts_lib/charset.h"
+#include "../../stdlib/charset.h"
 
 /* Розмітка розрахована на шрифт 8x18. */
 #define gui_draw_text(x, y, s, c)  gui_draw_text_font((x), (y), (s), (c), FONT_DEFAULT)

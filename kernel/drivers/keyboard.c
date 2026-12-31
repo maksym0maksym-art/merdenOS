@@ -4,10 +4,10 @@
 #include "../headers/framebuffer.h"
 #include "../headers/system.h"
 #include "../../system/shell/graphic/console.h"
-#include "../../standarts_lib/stdio.h"
+#include "../../stdlib/stdio.h"
 #include "io.h"
 #include "../headers/mouse.h"
-#include "../../standarts_lib/charset.h"
+#include "../../stdlib/charset.h"
 
 #define LEFT_SHIFT_PRESS 0x2A
 #define LEFT_SHIFT_RELEASE 0xAA

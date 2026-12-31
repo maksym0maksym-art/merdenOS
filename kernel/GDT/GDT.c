@@ -1,4 +1,4 @@
-#include "../../standarts_lib/stdio.h"
+#include "../../stdlib/stdio.h"
 #include "../headers/GDT.h"
 
 //*створення точної структури

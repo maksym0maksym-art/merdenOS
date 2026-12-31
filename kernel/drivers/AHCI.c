@@ -1,6 +1,6 @@
 #include "../headers/AHCI.h"
 #include <stdint.h>
-#include "../../standarts_lib/stdio.h"
+#include "../../stdlib/stdio.h"
 
 HBA_PORT *g_port = NULL;
 

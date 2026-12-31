@@ -4,7 +4,7 @@
 #include "../shell/graphic/console.h"
 #include "../../kernel/headers/usbfs.h"
 #include "../../kernel/headers/schluder.h"
-#include "../../standarts_lib/charset.h"
+#include "../../stdlib/charset.h"
 #include "../setup/merden_cfg.h"
 #include "theme.h"
 

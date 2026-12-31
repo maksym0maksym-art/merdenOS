@@ -1,6 +1,6 @@
 #include "headers/GDT.h"
 #include "headers/vga.h"
-#include "../standarts_lib/stdio.h"
+#include "../stdlib/stdio.h"
 #include "drivers/net/net.h"
 #include "../system/shell/shell.h"
 #include "headers/keyboard.h"

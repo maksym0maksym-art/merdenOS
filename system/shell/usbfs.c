@@ -1,6 +1,6 @@
 #include <stdint.h>
-#include "../../MerdenLanguage/merden.h"
-#include "../../Python/mpy.h"
+#include "../../langs/MerdenLanguage/merden.h"
+#include "../../langs/Python/mpy.h"
 #include "../../kernel/headers/usbfs.h"
 #include "../../kernel/headers/xhci.h"
 #include "../../kernel/headers/usb_msc.h"
@@ -11,7 +11,7 @@
 #include "../../kernel/headers/usb_dbg.h"
 #include "../../kernel/headers/rtc.h"
 #include "../../kernel/headers/IDE_drive.h"
-#include "../../standarts_lib/charset.h"
+#include "../../stdlib/charset.h"
 
 void shell_print(char *text);
 

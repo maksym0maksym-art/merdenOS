@@ -11,7 +11,7 @@
 #include "../../kernel/drivers/io.h"
 #include "../../kernel/headers/png.h"
 #include "../../kernel/headers/schluder.h"
-#include "../../standarts_lib/charset.h"
+#include "../../stdlib/charset.h"
 #include "../../kernel/headers/klog.h"
 #include "../../kernel/headers/memory.h"
 #include "../../kernel/headers/bga.h"
